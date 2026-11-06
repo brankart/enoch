@@ -67,8 +67,14 @@ function resolve_surface(bc::BoundaryConditions, vertical_diffusion::Bool)
                               bc.open_boundary)
 end
 
-@inline apply_surface(bc::BoundaryConditions, depth) =
-    depth >= 0 ? depth : (bc.surface === :reflect ? -depth : 0.0)
+"""
+    apply_surface(bc, depth, surface = 0.0) -> depth
+
+Clamp or reflect at the surface located at depth `surface` (0 on z-level
+grids, −ζ with a free surface).
+"""
+@inline apply_surface(bc::BoundaryConditions, depth, surface = 0.0) =
+    depth >= surface ? depth : (bc.surface === :reflect ? 2surface - depth : surface)
 
 """
     apply_bottom(bc, grid, x, y, depth) -> depth

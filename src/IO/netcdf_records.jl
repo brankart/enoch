@@ -53,8 +53,9 @@ end
 """
     NetCDFRecords(files, varname; time_var = "time_counter")
 
-Record source reading `varname` (dimensions x, y, z, time in Julia order) from
-the sequence `files`, one record at a time.
+Record source reading `varname` (dimensions x, y, z, time in Julia order, or
+x, y, time for 2-D fields, then nz = 1) from the sequence `files`, one
+record at a time.
 """
 struct NetCDFRecords <: AbstractRecordSource
     files :: Vector{String}
@@ -78,18 +79,19 @@ function NetCDFRecords(files, varname; time_var = "time_counter")
             haskey(ds, time_var) || throw(ArgumentError("$path: time variable '$time_var' not found"))
             v = ds[varname]
             dims = dimnames(v)
-            length(dims) == 4 && dims[4] == dimnames(ds[time_var])[1] ||
+            length(dims) in (3, 4) && dims[end] == dimnames(ds[time_var])[1] ||
                 throw(ArgumentError("$path: '$varname' must have dimensions (x, y, z, $time_var) " *
-                                    "in Julia order, found $dims"))
+                                    "or (x, y, $time_var) in Julia order, found $dims"))
+            vsize = length(dims) == 4 ? size(v)[1:3] : (size(v)[1:2]..., 1)
             factor, o = parse_time_units(ds[time_var].attrib["units"])
             if f == 1
-                origin, size3 = o, size(v)[1:3]
+                origin, size3 = o, vsize
                 for a in ("units", "long_name", "standard_name")
                     haskey(v.attrib, a) && (attributes[a] = v.attrib[a])
                 end
             end
             o == origin || throw(ArgumentError("$path: time origin \"$o\" differs from \"$origin\""))
-            size(v)[1:3] == size3 || throw(ArgumentError("$path: '$varname' size differs from first file"))
+            vsize == size3 || throw(ArgumentError("$path: '$varname' size differs from first file"))
             raw = ds[time_var].var[:]
             for (k, t) in enumerate(raw)
                 push!(file_index, f); push!(local_index, k); push!(times, factor * Float64(t))
@@ -107,8 +109,9 @@ record_size(s::NetCDFRecords) = s.size3
 
 function load_record!(dest, s::NetCDFRecords, n)
     NCDataset(s.files[s.file_index[n]]) do ds
-        values = ds[s.varname][:, :, :, s.local_index[n]]
-        dest .= nonfinite_to_zero.(values)
+        v = ds[s.varname]
+        values = ndims(v) == 4 ? v[:, :, :, s.local_index[n]] : v[:, :, s.local_index[n]]
+        dest .= reshape(nonfinite_to_zero.(values), size(dest))
     end
     return dest
 end

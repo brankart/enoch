@@ -34,3 +34,10 @@ Time derivative of the grid state coordinates.
     dξ, dη, w = velocity_at(velocity, ξ, η, depth, t)
     return (dξ, dη, three_d ? -w : 0.0)
 end
+
+# Vertical state and physical depth. On z-level grids (regular and NEMO
+# curvilinear) the vertical state is the depth itself and the surface is at
+# depth 0; CROCO grids (s-coordinates) define their own methods.
+@inline vertical_state(g::Union{RegularLonLatCGrid, CurvilinearCGrid}, velocity, x, y, depth, t) = depth
+@inline physical_depth(g::Union{RegularLonLatCGrid, CurvilinearCGrid}, velocity, x, y, zs, t) = zs
+@inline surface_depth(g::Union{RegularLonLatCGrid, CurvilinearCGrid}, velocity, x, y, t) = 0.0

@@ -51,7 +51,8 @@ function advect!(particles::Particles, velocity, grid::CGrid;
     boundaries = resolve_surface(boundaries, uses_vertical_diffusion(diffusion))
     stepper = Val(Symbol(timestepper))
     three_d = mode == "3d"
-    release!(particles, grid, t_start, dt)
+    ensure_window!(velocity, t_start, t_start + (nsteps > 0 ? dt : 0.0))
+    release!(particles, grid, velocity, t_start, dt)
     callback === nothing || callback(particles, t_start, 0)
     for n in 0:nsteps-1
         t = t_start + n * dt
@@ -61,7 +62,7 @@ function advect!(particles::Particles, velocity, grid::CGrid;
                         n + 1, t, dt, t_next)
         # Particles released at t_next appear at their initial position in
         # the output at t_next, and move from the next step on.
-        release!(particles, grid, t_next, dt)
+        release!(particles, grid, velocity, t_next, dt)
         callback === nothing || callback(particles, t_next, n + 1)
     end
     return particles
@@ -83,7 +84,7 @@ function check_release_times(p::Particles, t_start, dt, nsteps)
     end
 end
 
-function release!(p::Particles, grid, t, dt)
+function release!(p::Particles, grid, velocity, t, dt)
     tol = release_tolerance(dt)
     for i in eachindex(p.id)
         p.status[i] == NOT_RELEASED || continue
@@ -91,6 +92,7 @@ function release!(p::Particles, grid, t, dt)
         reached || continue
         p.x[i], p.y[i] = grid_state(grid, p.lon[i], p.lat[i])
         status = classify_state(grid, p.x[i], p.y[i], p.depth[i])
+        p.zs[i] = status == ACTIVE ? vertical_state(grid, velocity, p.x[i], p.y[i], p.depth[i], t) : NaN
         p.status[i] = status
         status == ACTIVE || (p.time_lost[i] = t)
     end
@@ -103,11 +105,15 @@ function step_particles!(stepper, p::Particles, velocity, grid, bc, diffusion, t
     f(x, τ) = state_tendency(grid, velocity, three_d, x[1], x[2], x[3], τ)
     Threads.@threads for i in eachindex(p.id)
         @inbounds if p.status[i] == ACTIVE
-            x = advance(stepper, f, (p.x[i], p.y[i], p.depth[i]), t, dt)
-            x = diffuse(diffusion, grid, x, p.id[i], step, t_next, dt)
-            depth = apply_bottom(bc, grid, x[1], x[2], apply_surface(bc, x[3]))
+            x = advance(stepper, f, (p.x[i], p.y[i], p.zs[i]), t, dt)
+            # Vertical boundaries and diffusion act on the physical depth.
+            depth = three_d ? physical_depth(grid, velocity, x[1], x[2], x[3], t_next) : p.depth[i]
+            x = diffuse(diffusion, grid, (x[1], x[2], depth), p.id[i], step, t_next, dt)
+            surface = surface_depth(grid, velocity, x[1], x[2], t_next)
+            depth = apply_bottom(bc, grid, x[1], x[2], apply_surface(bc, x[3], surface))
             status = classify_state(grid, x[1], x[2], depth)
             p.x[i], p.y[i], p.depth[i] = x[1], x[2], depth
+            p.zs[i] = status == ACTIVE ? vertical_state(grid, velocity, x[1], x[2], depth, t_next) : p.zs[i]
             p.lon[i], p.lat[i] = grid_lonlat(grid, x[1], x[2])
             if status != ACTIVE
                 p.status[i] = status

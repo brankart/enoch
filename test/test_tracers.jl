@@ -47,7 +47,7 @@ using Random
         s = TracerSampler(g, ["temp"], [ConstantRecords(fill(7.0, g.nx, g.ny, g.nz), [0.0])])
         p = Particles([1.0, 2.0], [42.0, 42.0], [10.0, 10.0])
         p.status[1] = ACTIVE                       # particle 2 not released
-        p.x[1], p.y[1] = 1.0, 42.0                 # state set at release (here by hand)
+        p.x[1], p.y[1], p.zs[1] = 1.0, 42.0, 10.0   # state set at release (here by hand)
         v = sample!(s, p, 0.0)
         @test v[1][1] == 7.0 && isnan(v[1][2])
         @test_throws DimensionMismatch TracerSampler(g, ["temp"], [ConstantRecords(zeros(2, 2, 2), [0.0])])
