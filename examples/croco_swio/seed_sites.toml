@@ -1,0 +1,19 @@
+# Three release sites in the South West Indian Ocean (Gaussian clouds,
+# σ = 0.2°, 20 m), released at the first daily-mean record (2018-01-01).
+[seeding]
+method = "gaussian"
+label = "sites"
+output_file = "work/particles_{label}.nc"
+time_origin = "2017-01-01 00:00:00"
+grid_file = "data/croco_grid_swio2.nc"
+grid_type = "croco"
+vertical_file = "data/001swio_test_avg.nc"
+rng_seed = 1
+
+[gaussian]
+center_lon_deg = [40.0, 46.0, 57.0]    # Mozambique Channel, south of Madagascar, Mascarene basin
+center_lat_deg = [-20.0, -27.0, -20.0]
+sigma_deg = 0.2
+particles_per_center = 2000
+depth_m = 20.0
+release_times_s = [31536150.0]

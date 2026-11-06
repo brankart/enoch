@@ -55,11 +55,19 @@ configurable and must be checked against real files.
   cells assumed if absent). Tested with `mesh_mask_MED12_v75_full.nc`.
   Velocities must be the grid-oriented components written by NEMO
   (e.g. `vozocrtx`, `vomecrty`, `vovecrtz`).
+- **CROCO grid** (`grid_type = "croco"`): `lon_rho`, `lat_rho`, `pm`, `pn`,
+  `mask_rho`, `h` from the grid file; s-coordinate parameters (`Vtransform`
+  and `hc` as variables or global attributes, `s_rho`, `Cs_rho`, `s_w`,
+  `Cs_w`) from `vertical_file` (default: first `w_files` file). Velocity
+  files: `u` (xi_u, eta_rho, s_rho, time), `v` (xi_rho, eta_v, s_rho, time),
+  `omega` (`w_var`, at s_w levels) and `zeta` (`zeta_var`) in the `w_files`.
+  Tested with the SWIO files (`croco_grid_swio2.nc`, `*swio_test_avg.nc`).
 - **Velocity** (`u_files`, `v_files`, `w_files`): path patterns where
   `{member}` is replaced by the member number (zero-padded to
   `member_digits`) and `*` (file names only) matches a sequence of files,
   taken in name order. Variables `u_var`, `v_var`, `w_var` with dimensions
-  (x, y, z, time) in Julia order, i.e. (time, z, y, x) in ncdump.
+  (x, y, z, time) in Julia order, i.e. (time, z, y, x) in ncdump; 2-D
+  variables (x, y, time) such as `zeta` are also read.
 - **Time**: `time_var` with CF units `<seconds|minutes|hours|days> since
   <origin>`; converted to seconds since origin; times must increase strictly
   across the sequence. u, v and w must have the same records and origin.

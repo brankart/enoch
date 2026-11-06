@@ -1,0 +1,42 @@
+# Example: CROCO SWIO ensemble (s-coordinates)
+
+Advects three Gaussian clouds (Mozambique Channel, south of Madagascar,
+Mascarene basin; 2000 particles each, 20 m) for 9 days in members 001 and
+002 of the South West Indian Ocean CROCO ensemble (432 × 502 points,
+50 s-levels, Vtransform = 2, daily means), samples the temperature along
+the trajectories and makes maps.
+
+## Data
+
+The CROCO files are not in the repository. Create a link `data` in this
+directory to the directory holding them:
+
+```sh
+ln -s /path/to/Croco data
+```
+
+Files used: `croco_grid_swio2.nc` (horizontal grid, bathymetry, mask) and
+`{001,002}swio_test_avg.nc` (variables `u`, `v`, `omega`, `zeta`, `temp`,
+s-coordinate parameters `Vtransform`, `hc`, `s_rho`, `Cs_rho`, `s_w`,
+`Cs_w`; time `seconds since 2017-01-01 00:00:00`, 10 daily means).
+
+## Run
+
+```sh
+sh run.sh                                   # seed, advect, figures in work/
+julia -t auto --project=../.. checks.jl     # consistency checks
+```
+
+`checks.jl` verifies, on the real fields: one-step horizontal speed and
+direction against the interpolated (u, v); the particle vertical velocity
+against the true vertical velocity `w` diagnosed by CROCO (independent of
+`omega`); forward-backward reversibility; member separation, losses and
+temperature. Results are recorded in `docs/src/numerics.md`.
+
+## Full ensemble
+
+For 30 members × 3 years: one process per member (`--member M`),
+`load = "progressive"` and file patterns with `*` for the sequence of
+output files (sorted by name: make sure names sort chronologically).
+One record of one 3-D variable takes 87 MB in memory (432 × 502 × 50 × 8
+bytes); the example run needs 3.3 GB per process.

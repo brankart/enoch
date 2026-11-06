@@ -60,6 +60,53 @@ axis within 0.004° (median, max 0.04°); 5 days forward + 5 days backward
 net displacement of 28.5 km; members 001 and 002 separate by 0.7–5.9 km
 (median per site) in 5 days.
 
+## CROCO grids (`grid_type = "croco"`, `src/Grids/croco_grid.jl`, `src/Fields/croco_velocity.jl`)
+
+Horizontal: as for curvilinear grids, with ρ points as T points and
+e1 = 1/pm, e2 = 1/pn; u, v are the grid-oriented components (along ξ, η).
+
+Vertical: terrain-following s-coordinate, N levels, Vtransform 1 or 2:
+
+    Vtransform 2:  z = ζ + (ζ + h) (hc s + h C(s)) / (hc + h)
+    Vtransform 1:  z0 = hc (s − C) + h C,  z = z0 + ζ (1 + z0/h)
+
+The vertical state of a particle is κ, the fractional w-level index
+(κ = 0 at the bottom, N at the surface); z(κ) is linear between w levels,
+with h and ζ interpolated at the particle position (ζ from ocean ρ points
+only). Equations of motion in (ξ, η, κ):
+
+    dξ/dt = u pm,   dη/dt = v pn,   dκ/dt = ω / (∂z/∂κ)
+
+where ω (`omega` in CROCO output) is the velocity [m s⁻¹] through the
+moving s-surfaces, read from the files (not reconstructed from continuity),
+and ∂z/∂κ is the distance between the ρ levels around each w level,
+computed with the ζ of the same record. The physical depth (−z, relative to
+the geoid) is derived after each step; the surface boundary acts at depth
+−ζ and the bottom at the interpolated bathymetry h. In 2d mode the depth
+is kept constant (κ adjusts to the local s-levels). Tracers are
+interpolated in (ξ, η, κ) on ρ levels.
+
+Interpretation of `omega`, checked on the SWIO files: the true vertical
+velocity `w` written by CROCO is reproduced by ω + u ∂z/∂x|s + v ∂z/∂y|s +
+∂z/∂t|s with correlation 0.93 (ω alone: 0.47).
+
+Validation on synthetic CROCO files (`test/test_croco.jl`; rotated grid
+tilted 20°, bathymetry 200–1200 m, 20 levels): horizontal half-period
+errors 3070 / 818 / 206 m for Δ = 0.2° / 0.1° / 0.05° (2nd order) with κ
+conserved to 1e-12 when ω = 0 (the particle follows its s-surface: depth
+100 → 89 m over the sloping bottom); exact displacement of s-levels by a
+time-varying ζ; exact κ(t) = κ₀ + c t for ω = c ∂z/∂κ; file-based runs
+bit-identical to in-memory runs; tracers sampled on s-levels.
+
+Checks on the real SWIO fields (`examples/croco_swio/checks.jl`, 6000
+particles at 20 m): one 60 s Euler step reproduces |(u, v)| dt with
+relative error 7e-5 (median, max 3e-4) and the direction within 0.002°
+(median, max 0.03°); the particle vertical velocity matches the true
+vertical velocity `w` diagnosed by CROCO with correlation 0.997 and
+regression slope 1.002 (rms difference 3.6e-6 m s⁻¹ for rms w 3.8e-5);
+4 days forward + backward return within 2e-5 m (median, max 9 cm) for a
+median displacement of 93 km.
+
 ## Velocity interpolation: scheme `linear`
 
 Each component is interpolated from its own C-grid points:

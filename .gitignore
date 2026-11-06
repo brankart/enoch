@@ -16,3 +16,4 @@ examples/**/work/
 # Python tests
 visualization/**/__pycache__/
 examples/nemo_med12/data
+examples/croco_swio/data

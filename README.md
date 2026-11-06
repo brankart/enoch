@@ -11,8 +11,9 @@ Core code in Julia; visualization tools in Python (`visualization/`).
 - seeding by named methods (Gaussian clouds on the sphere, point lists, CSV);
 - advection of labelled particle sets for every ensemble member: linear
   interpolation of C-grid velocities read from NEMO files (regular lon-lat
-  and curvilinear grids such as MED12, partial bottom cells, file
-  sequences, progressive loading), Euler/RK2/RK4,
+  and curvilinear grids such as MED12, partial bottom cells) and CROCO files
+  (s-coordinates, free surface, ω), file sequences, progressive loading,
+  Euler/RK2/RK4,
   forward/backward, 2D/3D, boundary behaviour, threads, particle parts;
 - sub-grid diffusion (reproducible random walk, constant Kh, Kv) and
   tracer tagging (tracers sampled at the particle positions);
@@ -21,8 +22,8 @@ Core code in Julia; visualization tools in Python (`visualization/`).
 - Python figures: trajectory maps (members as small multiples, coloured by
   release site or tracer) and animations (`visualization/`).
 
-Not yet available: connectivity diagnostics, CROCO grids (s-coordinates),
-Kv read from model files, MPI/GPU.
+Not yet available: connectivity diagnostics, Kv read from model files,
+MPI/GPU.
 
 ## Installation
 
@@ -64,8 +65,9 @@ julia -t auto bin/enoch.jl advect advect.toml        # all labels, all members
 julia -t auto bin/enoch.jl advect advect.toml --member 3 --part 1/4
 ```
 
-See `examples/vortex_ensemble/` (analytic fields) and `examples/nemo_med12/`
-(NEMO MED12 ensemble) for complete runs, and
+See `examples/vortex_ensemble/` (analytic fields), `examples/nemo_med12/`
+(NEMO MED12 ensemble) and `examples/croco_swio/` (CROCO SWIO ensemble) for
+complete runs, and
 `validation/axisymmetric_vortex/` for accuracy checks.
 
 ## Tests
