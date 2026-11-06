@@ -1,0 +1,191 @@
+# `enoch advect`: advect the particle sets of all labels for every ensemble
+# member, and write one CF trajectory file per (label, member[, part]).
+#
+# Organisation (PROJECT.md):
+# - the grid is read once; for each member the velocity files are opened
+#   (paths: patterns where {member} is replaced, '*' allowed in file names);
+# - labels are run sequentially with the same velocity of the member;
+# - the same particle file of a label is used for all members;
+# - a member can be selected (`--member M`) so that one process per member
+#   can be launched; particles of a label can be split into N contiguous
+#   parts (`--part K/N`), each written to its own file.
+# Velocity records are either all read in memory at the start (load = "all")
+# or read progressively during the run (load = "progressive").
+
+const ADVECT_SCHEMA = ParameterSchema(
+    "advect",
+    "Advect labelled particle sets in the velocity fields of each ensemble member.",
+    [
+        "input" => [
+            ParameterSpec("grid_file", String, REQUIRED;
+                          description = "mesh_mask file of the model grid"),
+            ParameterSpec("grid_type", String, "regular_lonlat"; allowed = ["regular_lonlat"],
+                          description = "type of model grid"),
+            ParameterSpec("earth_radius_m", Float64, DEFAULT_EARTH_RADIUS_M; units = "m",
+                          bounds = (1, 1e8), description = "radius of the sphere (default: NEMO value)"),
+            ParameterSpec("u_files", String, REQUIRED;
+                          description = "u files: path pattern with optional {member} and '*' in the file name"),
+            ParameterSpec("v_files", String, REQUIRED; description = "v files (same rules)"),
+            ParameterSpec("w_files", String, REQUIRED; description = "w files (same rules)"),
+            ParameterSpec("u_var", String, "uo"; description = "name of the eastward velocity variable"),
+            ParameterSpec("v_var", String, "vo"; description = "name of the northward velocity variable"),
+            ParameterSpec("w_var", String, "wo"; description = "name of the upward velocity variable"),
+            ParameterSpec("time_var", String, "time_counter"; description = "name of the time variable"),
+            ParameterSpec("load", String, "all"; allowed = ["all", "progressive"],
+                          description = "read all velocity records at start, or progressively in time"),
+        ],
+        "ensemble" => [
+            ParameterSpec("members", Vector{Int}, [1]; bounds = (0, 10^9),
+                          description = "ensemble member numbers"),
+            ParameterSpec("member_digits", Int, 0; bounds = (0, 9),
+                          description = "zero-padding of {member} in file names (0 = none)"),
+        ],
+        "particles" => [
+            ParameterSpec("labels", Vector{String}, ["release"];
+                          description = "labels of the particle sets, run sequentially"),
+            ParameterSpec("files", String, "particles_{label}.nc";
+                          description = "particle file pattern; {label} is replaced by each label"),
+        ],
+        "advection" => ADVECTION_SPECS,
+        "boundaries" => BOUNDARY_SPECS,
+        "output" => [
+            ParameterSpec("directory", String, "output"; description = "output directory"),
+            ParameterSpec("prefix", String, "traj"; description = "prefix of trajectory file names"),
+            ParameterSpec("output_interval_s", Float64, 86400.0; units = "s", bounds = (1e-6, 1e12),
+                          description = "interval between outputs (multiple of timestep_s, divides duration_s)"),
+            ParameterSpec("precision", String, "float64"; allowed = ["float64", "float32"],
+                          description = "floating-point type of the positions in the output"),
+            ParameterSpec("deflate_level", Int, 0; bounds = (0, 9),
+                          description = "NetCDF compression level (0 = none)"),
+            ParameterSpec("overwrite", Bool, false; description = "overwrite existing output files"),
+        ],
+    ];
+    checks = [
+        p -> isempty(p["ensemble"]["members"]) ? "[ensemble] members is empty" : nothing,
+        p -> isempty(p["particles"]["labels"]) ? "[particles] labels is empty" : nothing,
+        p -> all(l -> occursin(r"^[A-Za-z0-9_.-]+$", l), p["particles"]["labels"]) ? nothing :
+             "[particles] labels may only contain letters, digits, '_', '.', '-'",
+        p -> occursin(r"^[A-Za-z0-9_.-]+$", p["output"]["prefix"]) ? nothing :
+             "[output] prefix may only contain letters, digits, '_', '.', '-'",
+    ],
+)
+
+register_schema!(ADVECT_SCHEMA)
+
+member_string(member, digits) = digits == 0 ? string(member) : lpad(member, digits, '0')
+
+member_files(pattern, member, digits) =
+    expand_file_pattern(replace(pattern, "{member}" => member_string(member, digits)))
+
+"""
+    member_velocity(params, grid, member) -> GriddedVelocity
+
+Velocity of one ensemble member, with the time window sized for the time step.
+"""
+function member_velocity(params, grid, member)
+    inp, digits = params["input"], params["ensemble"]["member_digits"]
+    sources = map((("u_files", "u_var"), ("v_files", "v_var"), ("w_files", "w_var"))) do (f, v)
+        NetCDFRecords(member_files(inp[f], member, digits), inp[v]; time_var = inp["time_var"])
+    end
+    origins = unique(s.time_origin for s in sources)
+    length(origins) == 1 ||
+        throw(ArgumentError("u, v, w files of member $member have different time origins: $origins"))
+    all(record_times(s) == record_times(sources[1]) for s in sources) ||
+        throw(ArgumentError("u, v, w files of member $member have different time records"))
+    times = record_times(sources[1])
+    if inp["load"] == "all"
+        sources = map(load_all_records, sources)
+    end
+    nslots = required_slots(times, params["advection"]["timestep_s"])
+    velocity = GriddedVelocity(grid, sources...; nslots,
+                               interpolation = params["advection"]["interpolation"])
+    return velocity, origins[1]
+end
+
+"""
+    part_range(n, part, nparts) -> UnitRange
+
+Contiguous range of the `part`-th of `nparts` near-equal parts of 1:n.
+"""
+function part_range(n, part, nparts)
+    1 <= part <= nparts || throw(ArgumentError("part $part not in 1:$nparts"))
+    return (div((part - 1) * n, nparts) + 1):div(part * n, nparts)
+end
+
+function output_path(params, label, member, part, nparts)
+    out = params["output"]
+    name = "$(out["prefix"])_$(label)_m$(member_string(member, params["ensemble"]["member_digits"]))"
+    nparts > 1 && (name *= "_p$(part)of$(nparts)")
+    return joinpath(out["directory"], name * ".nc")
+end
+
+function output_every(params)
+    adv, out = params["advection"], params["output"]
+    every = round(Int, out["output_interval_s"] / adv["timestep_s"])
+    abs(every * adv["timestep_s"] - out["output_interval_s"]) <= 1e-9 * out["output_interval_s"] ||
+        throw(ArgumentError("output_interval_s must be a multiple of timestep_s"))
+    nsteps = round(Int, adv["duration_s"] / adv["timestep_s"])
+    nsteps % every == 0 || throw(ArgumentError("output_interval_s must divide duration_s"))
+    return every, nsteps ÷ every + 1
+end
+
+"""
+    run_advection(params; members = nothing, part = 1, nparts = 1, verbose = true)
+        -> Vector{String}
+
+Run `enoch advect` for the given members (default: all `[ensemble] members`).
+Returns the trajectory files written.
+"""
+function run_advection(params; members = nothing, part = 1, nparts = 1, verbose = true)
+    inp, adv = params["input"], params["advection"]
+    members = members === nothing ? params["ensemble"]["members"] : members
+    for m in members
+        m in params["ensemble"]["members"] ||
+            throw(ArgumentError("member $m is not in [ensemble] members"))
+    end
+    every, nobs = output_every(params)
+    grid = read_grid(inp["grid_file"]; grid_type = inp["grid_type"],
+                     earth_radius_m = inp["earth_radius_m"])
+    bc = boundary_conditions(params["boundaries"])
+    attributes = Dict{String, Any}("source" => "Enoch.jl v$(ENOCH_VERSION), enoch advect")
+    for section in ("input", "advection", "boundaries", "output"), (k, v) in params[section]
+        attributes["$(section).$(k)"] = v
+    end
+
+    paths = String[]
+    for member in members
+        velocity, origin = member_velocity(params, grid, member)
+        for label in params["particles"]["labels"]
+            seed = read_particle_file(replace(params["particles"]["files"], "{label}" => label))
+            seed_origin = parse_time_units(seed.time_units)
+            seed_origin == (1.0, origin) ||
+                throw(ArgumentError("label $label: release times in \"$(seed.time_units)\", " *
+                                    "velocity times in seconds since \"$origin\""))
+            range = part_range(length(seed.id), part, nparts)
+            particles = Particles(seed.lon[range], seed.lat[range], seed.depth[range];
+                                  release_time = seed.release_time[range], id = seed.id[range])
+            path = output_path(params, label, member, part, nparts)
+            meta = merge(attributes, Dict{String, Any}("label" => label, "member" => member,
+                                                       "part" => "$part/$nparts"))
+            writer = open_trajectory_file(path, particles, nobs; source = seed.source[range],
+                                          time_units = "seconds since $origin",
+                                          precision = params["output"]["precision"],
+                                          deflate_level = params["output"]["deflate_level"],
+                                          attributes = meta, overwrite = params["output"]["overwrite"])
+            elapsed = @elapsed try
+                advect!(particles, velocity, grid; advection_kwargs(adv)...,
+                        duration_s = adv["duration_s"], boundaries = bc,
+                        callback = (p, t, n) -> n % every == 0 && record!(writer, p, t))
+            finally
+                close_trajectory_file!(writer, particles)
+            end
+            push!(paths, path)
+            if verbose
+                counts = join(("$k: $v" for (k, v) in sort!(collect(status_counts(particles))) if v > 0), ", ")
+                println("member $member, label $label: $(length(particles)) particles, ",
+                        "$(round(elapsed; digits = 2)) s ($(Threads.nthreads()) threads) -> $path ($counts)")
+            end
+        end
+    end
+    return paths
+end

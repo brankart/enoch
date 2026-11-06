@@ -1,0 +1,26 @@
+# Advect labels A and B for both members during 20 days.
+[input]
+grid_file = "work/member1/vortex_mesh_mask.nc"
+u_files = "work/member{member}/vortex_grid_U_*.nc"
+v_files = "work/member{member}/vortex_grid_V_*.nc"
+w_files = "work/member{member}/vortex_grid_W_*.nc"
+load = "progressive"
+
+[ensemble]
+members = [1, 2]
+
+[particles]
+labels = ["A", "B"]
+files = "work/particles_{label}.nc"
+
+[advection]
+timestepper = "rk4"
+timestep_s = 3600.0
+duration_s = 1728000.0
+
+[boundaries]
+surface = "clamp"
+
+[output]
+directory = "work/output"
+output_interval_s = 21600.0

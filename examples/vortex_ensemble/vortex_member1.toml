@@ -1,0 +1,16 @@
+# Member 1 of a two-member "ensemble": Gaussian vortex rotating counterclockwise.
+[vortex]
+profile = "gaussian"
+rotation = "counterclockwise"
+center_lon_deg = 0.0
+center_lat_deg = 45.0
+max_speed_m_s = 1.0
+radius_max_deg = 2.0
+
+[time]
+nt = 11
+dt_s = 259200.0       # records every 3 days, 30 days covered
+
+[output]
+directory = "work/member1"
+records_per_file = 4  # sequence of 3 files per variable

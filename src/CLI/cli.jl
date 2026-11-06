@@ -11,6 +11,10 @@ commands:
   vortex <config.toml>    generate the analytic axisymmetric vortex test case
   vortex-check <config.toml>
                           accuracy of interpolation and advection on the vortex
+  seed <config.toml>      create the particle file of one label
+  advect <config.toml> [--member M] [--part K/N]
+                          advect all labels for all members (or member M),
+                          optionally only part K of N of the particles
   help                    print this message
 
 parameter schemas: $(join(available_schemas(), ", "))
@@ -35,11 +39,43 @@ function command_vortex_check(args)
     return 0
 end
 
+function command_seed(args)
+    length(args) == 1 || (print(stderr, USAGE); return 2)
+    run_seeding(read_parameters(args[1], "seed"))
+    return 0
+end
+
+function command_advect(args)
+    isempty(args) && (print(stderr, USAGE); return 2)
+    config, options = args[1], args[2:end]
+    members, part, nparts = nothing, 1, 1
+    while !isempty(options)
+        flag = popfirst!(options)
+        isempty(options) && throw(ArgumentError("missing value after $flag"))
+        value = popfirst!(options)
+        if flag == "--member"
+            m = tryparse(Int, value)
+            m === nothing && throw(ArgumentError("--member expects an integer, got $value"))
+            members = [m]
+        elseif flag == "--part"
+            k = match(r"^(\d+)/(\d+)$", value)
+            k === nothing && throw(ArgumentError("--part expects K/N, got $value"))
+            part, nparts = parse(Int, k[1]), parse(Int, k[2])
+        else
+            throw(ArgumentError("unknown option $flag"))
+        end
+    end
+    run_advection(read_parameters(config, "advect"); members, part, nparts)
+    return 0
+end
+
 command_help(args) = (print(USAGE); 0)
 
 const COMMANDS = Dict("params" => command_params,
                       "vortex" => command_vortex,
                       "vortex-check" => command_vortex_check,
+                      "seed" => command_seed,
+                      "advect" => command_advect,
                       "help" => command_help)
 
 """

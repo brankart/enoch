@@ -1,0 +1,46 @@
+# Seeding
+
+`enoch seed <config.toml>` creates the particle file of one label
+(template: `julia bin/enoch.jl params seed`). Positions and distances are in
+degrees on the sphere. Release times are in seconds since `time_origin`,
+which must be the time origin of the velocity files.
+
+## Methods (`[seeding] method`)
+
+| Method | Section | Description |
+|---|---|---|
+| `gaussian` | `[gaussian]` | isotropic Gaussian clouds around centres |
+| `points` | `[points]` | explicit lists `lon_deg`, `lat_deg`, `depth_m`, `release_time_s` |
+| `csv` | `[csv]` | text file, columns lon, lat, depth, release_time (commas or blanks; `#` comments and one header line allowed) |
+
+### Gaussian clouds
+
+For every release time t and centre c = (λc, φc), `particles_per_center`
+particles are placed at
+
+    p = Exp_c(ξ e_east + η e_north),    ξ, η ~ N(0, σ²) independent,
+
+with σ = `sigma_deg` in radians and Exp_c the exponential map of the sphere
+at c (great-circle displacement of angle √(ξ² + η²) in the direction of the
+tangent vector). σ is thus the standard deviation of each component in the
+tangent plane, in degrees of arc; the angular distance to the centre follows
+a Rayleigh distribution (mean σ√(π/2)). For σ ≪ 1 rad this is the usual
+isotropic Gaussian of standard deviation σ R in metres along each axis.
+A new independent sample is drawn for every release time. All particles are
+at `depth_m`. `source` = index of the centre.
+
+Particles drawn on land or outside the grid are not resampled: they are
+lost at their release time during the advection (status recorded).
+
+### Reproducibility
+
+The random generator is `Random.Xoshiro(rng_seed)`. Julia does not guarantee
+identical random streams across Julia versions; the particle file stores the
+positions, so an advection is reproducible from the file whatever the version.
+
+## Adding a method
+
+Write `seed_particles(::Val{:name}, params, rng)` returning
+`(lon, lat, depth, release_time, source)` in a new file of `src/Seeding`,
+add the name to `SEEDING_METHODS` and its parameter section to `SEED_SCHEMA`
+(`src/Seeding/seeding.jl`), and add a test.

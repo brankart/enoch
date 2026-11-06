@@ -41,3 +41,62 @@ strings), plus `title`, `source` (code version) and `comment`.
 to the authors. Variable names and dimensions differ between NEMO versions
 and output configurations; the NEMO reader (plan step 9) will make them
 configurable and must be checked against real files.
+
+## Reading model files (`enoch advect`)
+
+- **Grid** (`[input] grid_file`, `grid_type = "regular_lonlat"`): NEMO-like
+  mesh_mask with `glamt`, `gphit`, `glamu`, `gphiv`, `gdept_1d`, `gdepw_1d`,
+  `e3t_1d`, `tmask`. The grid must be a regular lon-lat grid (checked to
+  1e-6°) with U/V points half a cell east/north of T points. Bottom face =
+  `gdepw_1d[nz] + e3t_1d[nz]`. The sphere radius is a parameter (not in NEMO files).
+- **Velocity** (`u_files`, `v_files`, `w_files`): path patterns where
+  `{member}` is replaced by the member number (zero-padded to
+  `member_digits`) and `*` (file names only) matches a sequence of files,
+  taken in name order. Variables `u_var`, `v_var`, `w_var` with dimensions
+  (x, y, z, time) in Julia order, i.e. (time, z, y, x) in ncdump.
+- **Time**: `time_var` with CF units `<seconds|minutes|hours|days> since
+  <origin>`; converted to seconds since origin; times must increase strictly
+  across the sequence. u, v and w must have the same records and origin.
+  Calendars are not interpreted (only offsets are used).
+- **Values**: CF-decoded (scale_factor/add_offset); missing values → 0.
+- `load = "all"` reads every record at the start; `"progressive"` keeps
+  only the records needed by the current time step.
+
+## Particle file (`enoch seed` → `enoch advect`)
+
+One file per label, dimension `trajectory`:
+
+| Variable | Type | Units / meaning |
+|---|---|---|
+| `trajectory` | Int64 | particle id, `cf_role = trajectory_id` |
+| `lon`, `lat` | Float64 | degrees_east, degrees_north |
+| `depth` | Float64 | m, positive down |
+| `release_time` | Float64 | `seconds since <time_origin>` |
+| `source` | Int32 | release site (Gaussian centre index; 0 = undefined) |
+
+Global attributes: `label`, seeding method and all its parameters. The time
+origin must be identical (same string) to that of the velocity files,
+otherwise `enoch advect` stops.
+
+## Trajectory file (`enoch advect` output)
+
+One file per label and ensemble member (and per particle part with
+`--part K/N`): `<directory>/<prefix>_<label>_m<member>[_p<K>of<N>].nc`.
+Layout: CF discrete sampling geometry, *trajectory*, multidimensional array
+representation (`featureType = "trajectory"`). Compliance with a CF checker
+has not been verified.
+
+| Variable | Dimensions (ncdump) | Content |
+|---|---|---|
+| `trajectory` | (trajectory) | particle id (`cf_role = trajectory_id`) |
+| `time` | (trajectory, obs) | output time, `seconds since <origin>` |
+| `lon`, `lat`, `depth` | (trajectory, obs) | positions (Float64 or Float32: `precision`) |
+| `release_time`, `source` | (trajectory) | from the particle file |
+| `status` | (trajectory) | final status, `flag_values` 0–4, `flag_meanings` not_released active lost_coast lost_bottom lost_open_boundary |
+| `time_lost`, `lon_lost`, `lat_lost`, `depth_lost` | (trajectory) | time and position where the particle was lost |
+
+Observations are at `start_time_s + k × output_interval_s`. A value is
+present when the particle is active at that time (including the output at
+its release time, at its initial position) or was lost exactly then;
+otherwise it is the fill value NaN (`_FillValue = NaN`). Global attributes:
+label, member, part and all run parameters.

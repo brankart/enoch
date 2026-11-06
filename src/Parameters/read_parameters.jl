@@ -107,6 +107,7 @@ function convert_parameter(spec::ParameterSpec, value)
     if spec.bounds !== nothing
         lower, upper = spec.bounds
         for x in (converted isa AbstractVector ? converted : (converted,))
+            x isa Real || continue
             lower <= x <= upper ||
                 return nothing, "value $x outside bounds [$lower, $upper] $(spec.units)"
         end
@@ -123,6 +124,14 @@ function convert_value(::Type{Vector{Float64}}, x::AbstractVector)
     all(v -> v isa Real && !(v isa Bool), x) || return nothing
     return Float64.(x)
 end
+function convert_value(::Type{Vector{Int}}, x::AbstractVector)
+    all(v -> v isa Integer && !(v isa Bool), x) || return nothing
+    return Int.(x)
+end
+function convert_value(::Type{Vector{String}}, x::AbstractVector)
+    all(v -> v isa AbstractString, x) || return nothing
+    return String.(x)
+end
 convert_value(::Type, x) = nothing
 
 type_name(::Type{Float64}) = "a real number"
@@ -130,6 +139,8 @@ type_name(::Type{Int}) = "an integer"
 type_name(::Type{Bool}) = "a boolean (true/false)"
 type_name(::Type{String}) = "a string"
 type_name(::Type{Vector{Float64}}) = "an array of real numbers"
+type_name(::Type{Vector{Int}}) = "an array of integers"
+type_name(::Type{Vector{String}}) = "an array of strings"
 
 """
     section_kwargs(params, section) -> NamedTuple

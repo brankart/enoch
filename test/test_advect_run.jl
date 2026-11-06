@@ -1,0 +1,238 @@
+using NCDatasets
+using Enoch: parse_time_units, expand_file_pattern, NetCDFRecords, load_record!, record_times,
+             read_grid, validate_parameters, generate_vortex, build_vortex, vortex_field,
+             run_seeding, run_advection, read_particle_file, Particles, advect!, GriddedVelocity,
+             ConstantRecords, boundary_conditions, part_range, depth_t, depth_w,
+             LOST_COAST, LOST_OPEN_BOUNDARY, ACTIVE
+
+# Parameters of a small vortex test case written in `dir`.
+function test_vortex_params(dir; rotation = "counterclockwise", records_per_file = 2, nt = 5)
+    raw = Dict("vortex" => Dict("rotation" => rotation, "radius_max_deg" => 1.0),
+               "grid" => Dict("lon_min_deg" => -3.0, "lon_max_deg" => 3.0, "lat_min_deg" => 42.0,
+                              "lat_max_deg" => 48.0, "dlon_deg" => 0.1, "dlat_deg" => 0.1,
+                              "nz" => 2, "depth_max_m" => 100.0),
+               "time" => Dict("nt" => nt, "dt_s" => 43200.0),
+               "output" => Dict("directory" => dir, "records_per_file" => records_per_file))
+    return validate_parameters(raw, "vortex")
+end
+
+function write_test_vortex(dir; kw...)
+    params = test_vortex_params(dir; kw...)
+    generate_vortex(params; verbose = false)
+    return params
+end
+
+@testset "readers" begin
+    @test parse_time_units("seconds since 2000-01-01 00:00:00") == (1.0, "2000-01-01 00:00:00")
+    @test parse_time_units("days since 1950-01-01") == (86400.0, "1950-01-01")
+    @test parse_time_units("Hours  since  1900-01-01   00:00") == (3600.0, "1900-01-01 00:00")
+    @test_throws ArgumentError parse_time_units("months since 2000-01-01")
+    @test_throws ArgumentError parse_time_units("seconds")
+
+    mktempdir() do dir
+        for name in ("b_02.nc", "b_01.nc", "a(1).nc", "other.txt")
+            touch(joinpath(dir, name))
+        end
+        @test expand_file_pattern(joinpath(dir, "b_*.nc")) == joinpath.(dir, ["b_01.nc", "b_02.nc"])
+        @test expand_file_pattern(joinpath(dir, "a(1).nc")) == [joinpath(dir, "a(1).nc")]
+        @test expand_file_pattern(joinpath(dir, "a(*).nc")) == [joinpath(dir, "a(1).nc")]
+        @test_throws ArgumentError expand_file_pattern(joinpath(dir, "c_*.nc"))
+        @test_throws ArgumentError expand_file_pattern(joinpath(dir, "*", "b_01.nc"))
+        @test_throws ArgumentError expand_file_pattern(joinpath(dir, "missing.nc"))
+    end
+
+    mktempdir() do dir
+        params = write_test_vortex(dir)
+        grid0, vortex = build_vortex(params)
+        files = expand_file_pattern(joinpath(dir, "vortex_grid_U_*.nc"))
+        @test length(files) == 3
+        src = NetCDFRecords(files, "uo")
+        @test record_times(src) == [0.0, 43200.0, 86400.0, 129600.0, 172800.0]
+        @test src.time_origin == "2000-01-01 00:00:00"
+        dest = zeros(grid0.nx, grid0.ny, grid0.nz)
+        load_record!(dest, src, 4)
+        @test dest == vortex_field(vortex, grid0, :u)
+        @test_throws ArgumentError NetCDFRecords(files, "vo")
+        @test_throws ArgumentError NetCDFRecords(reverse(files), "uo")        # times decrease
+
+        grid = read_grid(joinpath(dir, "vortex_mesh_mask.nc"))
+        for f in (:nx, :ny, :nz, :lon_min_deg, :lat_min_deg, :depth_bottom_m, :earth_radius_m)
+            @test getfield(grid, f) ≈ getfield(grid0, f)
+        end
+        @test grid.dlon_deg ≈ 0.1 && grid.dlat_deg ≈ 0.1
+        @test depth_t(grid) == depth_t(grid0) && depth_w(grid) == depth_w(grid0)
+        @test grid.tmask == grid0.tmask
+        @test_throws ArgumentError read_grid(joinpath(dir, "vortex_mesh_mask.nc"); grid_type = "orca")
+
+        # Non-regular grid is rejected; days are converted to seconds.
+        bad = joinpath(dir, "bad_mesh.nc")
+        cp(joinpath(dir, "vortex_mesh_mask.nc"), bad)
+        NCDataset(bad, "a") do ds
+            ds["glamt"].var[3, 5, 1] += 0.01
+        end
+        @test_throws ArgumentError read_grid(bad)
+        days = joinpath(dir, "days.nc")
+        cp(files[1], days)
+        NCDataset(days, "a") do ds
+            ds["time_counter"].attrib["units"] = "days since 2000-01-01 00:00:00"
+            ds["time_counter"].var[:] = [0.0, 0.5]
+        end
+        @test record_times(NetCDFRecords([days], "uo")) == [0.0, 43200.0]
+        other = joinpath(dir, "other_origin.nc")
+        cp(files[2], other)
+        NCDataset(ds -> (ds["time_counter"].attrib["units"] = "seconds since 2001-01-01 00:00:00"),
+                  other, "a")
+        @test_throws ArgumentError NetCDFRecords([files[1], other], "uo")   # different origins
+    end
+end
+
+@testset "advect command" begin
+    mktempdir() do dir
+        cd(dir) do
+            write_test_vortex("member01")
+            write_test_vortex("member02"; rotation = "clockwise", records_per_file = 0)
+            seed = Dict("seeding" => Dict("method" => "gaussian", "label" => "A", "rng_seed" => 5),
+                        "gaussian" => Dict("center_lon_deg" => [0.0, 2.6], "center_lat_deg" => [46.0, 45.0],
+                                           "sigma_deg" => 0.1, "particles_per_center" => 50,
+                                           "release_times_s" => [0.0, 21600.0]))
+            run_seeding(validate_parameters(seed, "seed"); verbose = false)
+            seed["seeding"]["label"] = "B"
+            seed["gaussian"]["center_lon_deg"] = [-1.0, 1.0]
+            run_seeding(validate_parameters(seed, "seed"); verbose = false)
+
+            raw = Dict("input" => Dict("grid_file" => "member01/vortex_mesh_mask.nc",
+                                       "u_files" => "member{member}/vortex_grid_U*.nc",
+                                       "v_files" => "member{member}/vortex_grid_V*.nc",
+                                       "w_files" => "member{member}/vortex_grid_W*.nc",
+                                       "load" => "progressive"),
+                       "ensemble" => Dict("members" => [1, 2], "member_digits" => 2),
+                       "particles" => Dict("labels" => ["A", "B"]),
+                       "advection" => Dict("timestep_s" => 1800.0, "duration_s" => 172800.0),
+                       "output" => Dict("directory" => "out", "output_interval_s" => 10800.0))
+            params = validate_parameters(raw, "advect")
+            paths = run_advection(params; verbose = false)
+            @test paths == ["out/traj_A_m01.nc", "out/traj_B_m01.nc", "out/traj_A_m02.nc", "out/traj_B_m02.nc"]
+
+            # Same result as an in-memory run with the same grid, the exact sampled
+            # fields and the same 5 time records: the file path does not alter data.
+            grid0 = read_grid("member01/vortex_mesh_mask.nc")
+            _, vortex = build_vortex(test_vortex_params("unused"))
+            seedA = read_particle_file("particles_A.nc")
+            p = Particles(seedA.lon, seedA.lat, seedA.depth; release_time = seedA.release_time)
+            times = [0.0, 43200.0, 86400.0, 129600.0, 172800.0]
+            src(v) = ConstantRecords(vortex_field(vortex, grid0, v), times)
+            advect!(p, GriddedVelocity(grid0, src(:u), src(:v), src(:w)), grid0;
+                    timestep_s = 1800.0, duration_s = 172800.0)
+            active = p.status .== ACTIVE
+
+            NCDataset("out/traj_A_m01.nc") do ds
+                @test ds.attrib["featureType"] == "trajectory" && ds.attrib["member"] == 1
+                @test ds.dim["trajectory"] == 200 && ds.dim["obs"] == 17
+                @test dimnames(ds["lon"]) == ("obs", "trajectory")
+                @test ds["trajectory"].attrib["cf_role"] == "trajectory_id"
+                lon, time = ds["lon"].var[:, :], ds["time"].var[:, :]
+                # Bit-identical to the in-memory run (NaN after a loss).
+                @test isequal(lon[end, :], ifelse.(active, p.lon, NaN))
+                @test isequal(ds["lat"].var[end, :], ifelse.(active, p.lat, NaN))
+                @test ds["status"].var[:] == p.status
+                @test isequal(ds["lon_lost"].var[:], ifelse.(active, NaN, p.lon))
+                # Release at 21600 s = obs 3: not before, exactly at the seed position at obs 3.
+                @test all(isnan, lon[1:2, 101:200]) && lon[3, 101:200] == seedA.lon[101:200]
+                @test time[3, 101] == 21600.0 && isnan(time[2, 101]) && time[1, 1] == 0.0
+                # A few particles of the cloud at 2.6°E are seeded on the land
+                # border (λ > 2.95°): lost at their release.
+                lost = ds["status"].var[:] .== LOST_COAST
+                @test 0 < count(lost) < 10 && count(lost) + count(active) == 200
+                @test all(ds["time_lost"].var[lost] .== seedA.release_time[lost])
+                @test ds["source"].var[1:50] == fill(1, 50) && ds["source"].var[51:100] == fill(2, 50)
+                @test all(isnan, ds["time_lost"].var[active])
+            end
+
+            # Progressive and full loading give identical files; member 2 differs.
+            raw["input"]["load"] = "all"
+            raw["output"]["directory"] = "out_all"
+            run_advection(validate_parameters(raw, "advect"); verbose = false)
+            for f in ("traj_A_m01.nc", "traj_B_m02.nc")
+                @test isequal(NCDataset(d -> d["lon"].var[:, :], joinpath("out", f)),
+                              NCDataset(d -> d["lon"].var[:, :], joinpath("out_all", f)))
+            end
+            l1 = NCDataset(d -> d["lon"].var[end, :], "out/traj_A_m01.nc")
+            l2 = NCDataset(d -> d["lon"].var[end, :], "out/traj_A_m02.nc")
+            @test maximum(abs, filter(isfinite, l1 .- l2)) > 0.1
+
+            # Parts: concatenation of the parts = full run; selected member only.
+            @test part_range(200, 1, 3) == 1:66 && part_range(200, 3, 3) == 134:200
+            parts = [run_advection(params; members = [2], part = k, nparts = 3, verbose = false)[2]
+                     for k in 1:3]
+            @test parts[1] == "out/traj_B_m02_p1of3.nc"
+            full = NCDataset(d -> d["lon"].var[:, :], "out/traj_B_m02.nc")
+            joined = reduce(hcat, [NCDataset(d -> d["lon"].var[:, :], f) for f in parts])
+            @test isequal(full, joined)
+            @test_throws ArgumentError run_advection(params; members = [3], verbose = false)
+            @test_throws ArgumentError run_advection(params; verbose = false)     # files exist
+
+            # Losses are recorded with their position.
+            seed["seeding"]["label"] = "C"
+            seed["gaussian"]["center_lon_deg"] = [2.85]
+            seed["gaussian"]["center_lat_deg"] = [45.0]
+            seed["gaussian"]["release_times_s"] = [0.0]
+            run_seeding(validate_parameters(seed, "seed"); verbose = false)
+            raw["particles"]["labels"] = ["C"]
+            raw["ensemble"]["members"] = [1]
+            raw["output"]["directory"] = "out_c"
+            run_advection(validate_parameters(raw, "advect"); verbose = false)
+            NCDataset("out_c/traj_C_m01.nc") do ds
+                # Seeded east of 2.95°E: on the land border (coast) or beyond
+                # the grid edge at 3.05°E (open boundary), lost at release.
+                status = ds["status"].var[:]
+                lost = status .!= ACTIVE
+                @test any(status .== LOST_COAST)
+                @test all(s -> s in (ACTIVE, LOST_COAST, LOST_OPEN_BOUNDARY), status)
+                @test all(isfinite, ds["lon_lost"].var[lost]) && all(isnan, ds["lon_lost"].var[.!lost])
+                @test all(ds["lon_lost"].var[lost] .>= 2.95)
+            end
+
+            # Errors: time origin mismatch, output interval.
+            seed["seeding"]["label"] = "D"
+            seed["seeding"]["time_origin"] = "1990-01-01 00:00:00"
+            run_seeding(validate_parameters(seed, "seed"); verbose = false)
+            raw["particles"]["labels"] = ["D"]
+            raw["output"]["directory"] = "out_d"
+            @test_throws ArgumentError run_advection(validate_parameters(raw, "advect"); verbose = false)
+            raw["particles"]["labels"] = ["A"]
+            raw["output"]["output_interval_s"] = 2700.0
+            @test_throws ArgumentError run_advection(validate_parameters(raw, "advect"); verbose = false)
+            raw["output"]["output_interval_s"] = 172800.0 / 3 * 2
+            @test_throws ArgumentError run_advection(validate_parameters(raw, "advect"); verbose = false)
+        end
+    end
+end
+
+@testset "seed and advect from the command line" begin
+    mktempdir() do dir
+        cd(dir) do
+            write_test_vortex("m1")
+            write("seed.toml", "[seeding]\nlabel = \"S\"\n[gaussian]\ncenter_lat_deg = [45.5]\nparticles_per_center = 10\n")
+            write("advect.toml", """
+                [input]
+                grid_file = "m1/vortex_mesh_mask.nc"
+                u_files = "m{member}/vortex_grid_U_*.nc"
+                v_files = "m{member}/vortex_grid_V_*.nc"
+                w_files = "m{member}/vortex_grid_W_*.nc"
+                [particles]
+                labels = ["S"]
+                [advection]
+                duration_s = 86400.0
+                [output]
+                output_interval_s = 21600.0
+                """)
+            quiet(f) = redirect_stdout(f, devnull)
+            @test quiet(() -> Enoch.main(["seed", "seed.toml"])) == 0
+            @test quiet(() -> Enoch.main(["advect", "advect.toml", "--part", "2/2"])) == 0
+            @test isfile("output/traj_S_m1_p2of2.nc")
+            @test redirect_stderr(() -> Enoch.main(["advect", "advect.toml", "--part", "x"]), devnull) == 1
+            @test redirect_stderr(() -> Enoch.main(["advect", "advect.toml", "--member"]), devnull) == 1
+            @test redirect_stderr(() -> Enoch.main(["advect", "advect.toml", "--member", "4"]), devnull) == 1
+        end
+    end
+end

@@ -7,11 +7,17 @@ random (ensemble spread) from deterministic (ensemble mean) effects.
 
 Core code in Julia; visualization tools in Python (`visualization/`).
 
-**Status:** early development. Available so far: parameter handling, the
-analytic axisymmetric vortex test case, and the advection core (linear
-interpolation of C-grid velocities, Euler/RK2/RK4, forward/backward, 2D/3D,
-boundary behaviour, threads) with its accuracy check. Not yet available:
-reading model files, seeding, particle output, connectivity diagnostics.
+**Status:** early development. Available so far:
+- seeding by named methods (Gaussian clouds on the sphere, point lists, CSV);
+- advection of labelled particle sets for every ensemble member: linear
+  interpolation of C-grid velocities read from NEMO-like files (regular
+  lon-lat grids, file sequences, progressive loading), Euler/RK2/RK4,
+  forward/backward, 2D/3D, boundary behaviour, threads, particle parts;
+- CF trajectory output (one file per label and member);
+- the analytic axisymmetric vortex test case and its accuracy check.
+
+Not yet available: sub-grid diffusion, tracer tagging, connectivity
+diagnostics, curvilinear NEMO and CROCO grids, MPI/GPU.
 
 ## Installation
 
@@ -45,7 +51,16 @@ julia -t auto bin/enoch.jl vortex-check validation/axisymmetric_vortex/check_gau
 
 Use `julia -t auto` (or `-t N`) to advect particles on several threads.
 
-See `validation/axisymmetric_vortex/` for ready-made configurations.
+Typical workflow (templates: `julia bin/enoch.jl params seed`, `... params advect`):
+
+```sh
+julia bin/enoch.jl seed seed.toml                    # particle file of one label
+julia -t auto bin/enoch.jl advect advect.toml        # all labels, all members
+julia -t auto bin/enoch.jl advect advect.toml --member 3 --part 1/4
+```
+
+See `examples/vortex_ensemble/` for a complete run and
+`validation/axisymmetric_vortex/` for accuracy checks.
 
 ## Tests
 
@@ -65,11 +80,14 @@ julia --project=. -e 'using Pkg; Pkg.test()'
 | `src/Fields` | field records, time windows, velocity providers |
 | `src/Interpolation` | index search and interpolation schemes |
 | `src/Advection` | equations of motion, time steppers, boundaries, driver |
-| `src/IO` | NetCDF writers |
+| `src/Seeding` | seeding methods |
+| `src/IO` | NetCDF readers and writers (grid, fields, particles, trajectories) |
+| `src/Run` | `enoch advect` workflow (members, labels, parts) |
 | `src/TestCases` | analytic test cases |
 | `src/CLI` | command line commands |
 | `test/` | unit and integration tests |
 | `validation/` | validation cases and configurations |
+| `examples/` | complete example runs |
 | `docs/` | documentation (`docs/src`) and decision records (`docs/decisions`) |
 | `visualization/` | Python visualization tools |
 

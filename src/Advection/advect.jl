@@ -2,9 +2,10 @@
 #
 # Clock: t_n = start_time + n dt_signed, n = 0..N, with dt_signed = +dt
 # (forward) or -dt (backward), N = duration / dt (must be an integer).
-# At the beginning of each step, particles whose release time equals t_n
-# become active (their initial position is classified first: a particle
-# released on land or outside the domain is lost immediately).
+# Particles whose release time equals t_n become active at t_n, before the
+# output callback at t_n, and move from step n + 1 on. Their initial position
+# is classified first: a particle released on land or outside the domain is
+# lost immediately.
 # Release times must lie on the clock t_n; releases before the start of the
 # run (in the run direction) are rejected.
 
@@ -15,7 +16,8 @@
 
 Advect `particles` in place. `velocity` is a `GriddedVelocity` or an
 `AnalyticVelocity`; `grid` is used for boundary conditions and the sphere
-radius. `callback(particles, t, n)` is called after each step n (time t).
+radius. `callback(particles, t, n)` is called at the start (n = 0, after the
+releases at the start time) and after each step n (time t).
 Returns `particles`.
 """
 function advect!(particles::Particles, velocity, grid::RegularLonLatCGrid;
@@ -43,14 +45,18 @@ function advect!(particles::Particles, velocity, grid::RegularLonLatCGrid;
 
     stepper = Val(Symbol(timestepper))
     three_d = mode == "3d"
+    release!(particles, grid, t_start, dt)
+    callback === nothing || callback(particles, t_start, 0)
     for n in 0:nsteps-1
         t = t_start + n * dt
-        release!(particles, grid, t, dt)
         ensure_window!(velocity, t, t + dt)
-        step_particles!(stepper, particles, velocity, grid, boundaries, three_d, t, dt)
-        callback === nothing || callback(particles, t_start + (n + 1) * dt, n + 1)
+        t_next = t_start + (n + 1) * dt
+        step_particles!(stepper, particles, velocity, grid, boundaries, three_d, t, dt, t_next)
+        # Particles released at t_next appear at their initial position in
+        # the output at t_next, and move from the next step on.
+        release!(particles, grid, t_next, dt)
+        callback === nothing || callback(particles, t_next, n + 1)
     end
-    release!(particles, grid, t_end, dt)
     return particles
 end
 
@@ -82,7 +88,8 @@ function release!(p::Particles, grid, t, dt)
     end
 end
 
-function step_particles!(stepper, p::Particles, velocity, grid, bc, three_d, t, dt)
+# `t_next` (= t + dt computed from the clock) is the recorded loss time.
+function step_particles!(stepper, p::Particles, velocity, grid, bc, three_d, t, dt, t_next)
     R = grid.earth_radius_m
     f(x, τ) = lonlat_tendency(velocity, R, three_d, x[1], x[2], x[3], τ)
     Threads.@threads for i in eachindex(p.id)
@@ -93,7 +100,7 @@ function step_particles!(stepper, p::Particles, velocity, grid, bc, three_d, t, 
             p.lon[i], p.lat[i], p.depth[i] = x[1], x[2], depth
             if status != ACTIVE
                 p.status[i] = status
-                p.time_lost[i] = t + dt
+                p.time_lost[i] = t_next
             end
         end
     end

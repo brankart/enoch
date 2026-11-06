@@ -1,0 +1,147 @@
+# Trajectory output in the CF "trajectory" layout (CF conventions, discrete
+# sampling geometries, multidimensional array representation):
+#
+#   dimensions: trajectory (particles), obs (output times)
+#   trajectory(trajectory)          Int64, cf_role = "trajectory_id"
+#   time(trajectory, obs)           Float64, "seconds since <origin>"
+#   lon, lat, depth(trajectory, obs) positions (Float64 or Float32)
+#   per trajectory: release_time, source, status (final, flag_values/meanings),
+#                   time_lost, lon_lost, lat_lost, depth_lost
+#   global attribute featureType = "trajectory"
+#
+# An observation is written for a particle when it is active at the output
+# time, or when it was lost exactly at that time; otherwise the values are
+# the fill value NaN (_FillValue = NaN). The position where a particle was
+# lost is in lon_lost/lat_lost/depth_lost even when it falls between output
+# times.
+# Observations are buffered in memory (`buffer_obs` output times) and written
+# in blocks; the file is chunked accordingly.
+
+mutable struct TrajectoryWriter{T <: AbstractFloat}
+    ds :: NCDataset
+    path :: String
+    nobs :: Int
+    lon :: Matrix{T}            # buffer (buffer_obs, ntraj)
+    lat :: Matrix{T}
+    depth :: Matrix{T}
+    time :: Matrix{Float64}
+    nbuffered :: Int
+    first_obs :: Int            # obs index of the first buffered output
+end
+
+"""
+    open_trajectory_file(path, particles, nobs; source, time_units, precision = "float64",
+                         attributes = Dict(), overwrite = false, buffer_obs = 16,
+                         deflate_level = 0) -> TrajectoryWriter
+"""
+function open_trajectory_file(path, p::Particles, nobs; source = zeros(Int, length(p)),
+                              time_units, precision = "float64", attributes = Dict{String, Any}(),
+                              overwrite = false, buffer_obs = 16, deflate_level = 0)
+    T = precision == "float64" ? Float64 : precision == "float32" ? Float32 :
+        throw(ArgumentError("precision must be \"float64\" or \"float32\""))
+    nobs >= 1 || throw(ArgumentError("nobs must be ≥ 1"))
+    ntraj = length(p)
+    dir = dirname(path)
+    isempty(dir) || mkpath(dir)
+    check_writable(path, overwrite)
+    ds = NCDataset(path, "c")
+    try
+        defDim(ds, "trajectory", ntraj)
+        defDim(ds, "obs", nobs)
+        write_global_attributes!(ds, attributes)
+        ds.attrib["featureType"] = "trajectory"
+        ds.attrib["Conventions"] = "CF-1.8"
+        ds.attrib["title"] = "EnOCH particle trajectories"
+
+        defVar(ds, "trajectory", Int64.(p.id), ("trajectory",);
+               attrib = ["cf_role" => "trajectory_id", "long_name" => "particle id"])
+        B = min(buffer_obs, nobs)
+        chunks = [B, max(1, min(ntraj, 65536))]
+        def2d(name, type, attrib) =
+            defVar(ds, name, type, ("obs", "trajectory"); fillvalue = type(NaN),
+                   chunksizes = chunks, deflatelevel = deflate_level, attrib)
+        def2d("time", Float64, ["units" => time_units, "standard_name" => "time", "axis" => "T"])
+        def2d("lon", T, ["units" => "degrees_east", "standard_name" => "longitude", "axis" => "X"])
+        def2d("lat", T, ["units" => "degrees_north", "standard_name" => "latitude", "axis" => "Y"])
+        def2d("depth", T, ["units" => "m", "positive" => "down", "standard_name" => "depth",
+                           "axis" => "Z"])
+        rt = defVar(ds, "release_time", Float64, ("trajectory",);
+                    attrib = ["units" => time_units, "long_name" => "release time"])
+        rt.var[:] = p.release_time
+        defVar(ds, "source", Int32.(source), ("trajectory",);
+               attrib = ["long_name" => "release site index (0 = undefined)"])
+
+        nt = length(p)
+        return TrajectoryWriter{T}(ds, String(path), nobs, fill(T(NaN), B, nt),
+                                   fill(T(NaN), B, nt), fill(T(NaN), B, nt), fill(NaN, B, nt), 0, 1)
+    catch
+        close(ds)
+        rethrow()
+    end
+end
+
+"""
+    record!(writer, particles, t)
+
+Store the positions at output time `t` [s] (written to the file in blocks).
+"""
+function record!(w::TrajectoryWriter{T}, p::Particles, t) where {T}
+    w.first_obs + w.nbuffered <= w.nobs ||
+        throw(ArgumentError("more outputs than the $(w.nobs) observations of $(w.path)"))
+    row = w.nbuffered + 1
+    @inbounds for i in eachindex(p.id)
+        written = p.status[i] == ACTIVE || (is_lost(p.status[i]) && p.time_lost[i] == t)
+        w.lon[row, i] = written ? T(p.lon[i]) : T(NaN)
+        w.lat[row, i] = written ? T(p.lat[i]) : T(NaN)
+        w.depth[row, i] = written ? T(p.depth[i]) : T(NaN)
+        w.time[row, i] = written ? Float64(t) : NaN
+    end
+    w.nbuffered = row
+    row == size(w.lon, 1) && flush_buffer!(w)
+    return w
+end
+
+function flush_buffer!(w::TrajectoryWriter)
+    nb = w.nbuffered
+    nb == 0 && return w
+    obs = w.first_obs:(w.first_obs + nb - 1)
+    w.ds["time"].var[obs, :] = view(w.time, 1:nb, :)
+    w.ds["lon"].var[obs, :] = view(w.lon, 1:nb, :)
+    w.ds["lat"].var[obs, :] = view(w.lat, 1:nb, :)
+    w.ds["depth"].var[obs, :] = view(w.depth, 1:nb, :)
+    w.first_obs += nb
+    w.nbuffered = 0
+    return w
+end
+
+"""
+    close_trajectory_file!(writer, particles)
+
+Write the remaining observations and the final per-trajectory variables.
+"""
+function close_trajectory_file!(w::TrajectoryWriter, p::Particles)
+    try
+        flush_buffer!(w)
+        ds = w.ds
+        codes = sort!(collect(keys(STATUS_NAMES)))
+        defVar(ds, "status", p.status, ("trajectory",);
+               attrib = ["long_name" => "final particle status",
+                         "flag_values" => codes,
+                         "flag_meanings" => join([STATUS_NAMES[c] for c in codes], " ")])
+        lost = is_lost.(p.status)
+        tl = defVar(ds, "time_lost", Float64, ("trajectory",); fillvalue = NaN,
+                    attrib = ["units" => ds["time"].attrib["units"],
+                              "long_name" => "time at which the particle was lost"])
+        tl.var[:] = p.time_lost
+        for (name, values, units) in (("lon_lost", p.lon, "degrees_east"),
+                                      ("lat_lost", p.lat, "degrees_north"),
+                                      ("depth_lost", p.depth, "m"))
+            v = defVar(ds, name, Float64, ("trajectory",); fillvalue = NaN,
+                       attrib = ["units" => units, "long_name" => "position where the particle was lost"])
+            v.var[:] = ifelse.(lost, values, NaN)
+        end
+    finally
+        close(w.ds)
+    end
+    return w.path
+end

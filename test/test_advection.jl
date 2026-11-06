@@ -130,7 +130,8 @@ end
         positions = Float64[]
         advect!(p, vel, g3; timestep_s = dt, duration_s = 10dt,
                 callback = (q, t, n) -> push!(positions, q.lon[2]))
-        @test all(positions[1] .== 0.5) && positions[2] == 0.5 && positions[3] > 0.5
+        @test length(positions) == 11                         # n = 0..10
+        @test all(positions[1:3] .== 0.5) && positions[4] > 0.5
         # Uniform steady flow: displacement proportional to time since release.
         @test (p.lon[2] - 0.5) ≈ (p.lon[1] - 0.5) * 8 / 10 rtol = 1e-12
         @test p.status[3] == NOT_RELEASED                     # release after the end

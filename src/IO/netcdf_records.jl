@@ -1,0 +1,120 @@
+# Reading gridded fields from NetCDF files (one file or a sequence of files).
+#
+# Time axis: CF units "<unit> since <origin>" with unit in seconds, minutes,
+# hours, days. Times are converted to seconds since <origin>. Calendars are
+# not interpreted: only offsets from the origin are used, so months/years
+# units are rejected. All files of a field (and all fields of a run) must
+# share the same origin string.
+# Field values: decoded with the CF attributes (scale_factor, add_offset);
+# missing values (_FillValue) are replaced by 0, as on land in NEMO output.
+
+const TIME_UNIT_SECONDS = Dict("second" => 1.0, "seconds" => 1.0, "s" => 1.0, "sec" => 1.0,
+                               "minute" => 60.0, "minutes" => 60.0, "min" => 60.0,
+                               "hour" => 3600.0, "hours" => 3600.0, "h" => 3600.0,
+                               "day" => 86400.0, "days" => 86400.0, "d" => 86400.0)
+
+"""
+    parse_time_units(units) -> (seconds_per_unit, origin)
+
+Parse CF time units such as "seconds since 2000-01-01 00:00:00".
+"""
+function parse_time_units(units::AbstractString)
+    m = match(r"^\s*(\w+)\s+since\s+(.+?)\s*$"i, units)
+    m === nothing && throw(ArgumentError("cannot parse time units \"$units\""))
+    unit = lowercase(m.captures[1])
+    haskey(TIME_UNIT_SECONDS, unit) ||
+        throw(ArgumentError("unsupported time unit \"$unit\" in \"$units\" (use seconds, minutes, hours or days)"))
+    return TIME_UNIT_SECONDS[unit], replace(m.captures[2], r"\s+" => " ")
+end
+
+"""
+    expand_file_pattern(pattern) -> Vector{String}
+
+Files matching `pattern`, sorted by name. `*` (any characters) is allowed in
+the file name, not in directory names. Without `*`, the file must exist.
+"""
+function expand_file_pattern(pattern::AbstractString)
+    dir, base = dirname(pattern), basename(pattern)
+    occursin('*', dir) && throw(ArgumentError("'*' is only allowed in file names: $pattern"))
+    if !occursin('*', base)
+        isfile(pattern) || throw(ArgumentError("file not found: $pattern"))
+        return [String(pattern)]
+    end
+    searchdir = isempty(dir) ? "." : dir
+    isdir(searchdir) || throw(ArgumentError("directory not found: $searchdir"))
+    regex = Regex("^" * join(c == '*' ? ".*" : c in "\\^\$.|?+()[]{}" ? "\\" * c : string(c)
+                             for c in base) * "\$")
+    names = sort!(filter(n -> occursin(regex, n), readdir(searchdir)))
+    isempty(names) && throw(ArgumentError("no file matches $pattern"))
+    return [isempty(dir) ? n : joinpath(dir, n) for n in names]
+end
+
+"""
+    NetCDFRecords(files, varname; time_var = "time_counter")
+
+Record source reading `varname` (dimensions x, y, z, time in Julia order) from
+the sequence `files`, one record at a time.
+"""
+struct NetCDFRecords <: AbstractRecordSource
+    files :: Vector{String}
+    varname :: String
+    file_index :: Vector{Int}
+    local_index :: Vector{Int}
+    times :: Vector{Float64}       # [s since origin]
+    time_origin :: String
+    size3 :: NTuple{3, Int}
+end
+
+function NetCDFRecords(files, varname; time_var = "time_counter")
+    isempty(files) && throw(ArgumentError("no file given for variable $varname"))
+    file_index, local_index, times = Int[], Int[], Float64[]
+    origin, size3 = "", (0, 0, 0)
+    for (f, path) in enumerate(files)
+        NCDataset(path) do ds
+            haskey(ds, varname) || throw(ArgumentError("$path: variable '$varname' not found"))
+            haskey(ds, time_var) || throw(ArgumentError("$path: time variable '$time_var' not found"))
+            v = ds[varname]
+            dims = dimnames(v)
+            length(dims) == 4 && dims[4] == dimnames(ds[time_var])[1] ||
+                throw(ArgumentError("$path: '$varname' must have dimensions (x, y, z, $time_var) " *
+                                    "in Julia order, found $dims"))
+            factor, o = parse_time_units(ds[time_var].attrib["units"])
+            f == 1 && (origin = o; size3 = size(v)[1:3])
+            o == origin || throw(ArgumentError("$path: time origin \"$o\" differs from \"$origin\""))
+            size(v)[1:3] == size3 || throw(ArgumentError("$path: '$varname' size differs from first file"))
+            raw = ds[time_var].var[:]
+            for (k, t) in enumerate(raw)
+                push!(file_index, f); push!(local_index, k); push!(times, factor * Float64(t))
+            end
+        end
+    end
+    issorted(times; lt = <=) ||
+        throw(ArgumentError("times of '$varname' are not strictly increasing across files $(files)"))
+    return NetCDFRecords(collect(String, files), String(varname), file_index, local_index, times,
+                         origin, size3)
+end
+
+record_times(s::NetCDFRecords) = s.times
+record_size(s::NetCDFRecords) = s.size3
+
+function load_record!(dest, s::NetCDFRecords, n)
+    NCDataset(s.files[s.file_index[n]]) do ds
+        values = ds[s.varname][:, :, :, s.local_index[n]]
+        dest .= coalesce.(values, 0.0)
+    end
+    return dest
+end
+
+"""
+    load_all_records(source) -> ArrayRecords
+
+Read every record of `source` into memory.
+"""
+function load_all_records(s::AbstractRecordSource)
+    times = record_times(s)
+    data = zeros(record_size(s)..., length(times))
+    for n in eachindex(times)
+        load_record!(view(data, :, :, :, n), s, n)
+    end
+    return ArrayRecords(data, times)
+end

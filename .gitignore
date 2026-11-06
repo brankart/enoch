@@ -9,3 +9,6 @@ validation/**/output/
 # Editors / OS
 *.swp
 .DS_Store
+
+# Example outputs
+examples/**/work/

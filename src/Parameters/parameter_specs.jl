@@ -10,6 +10,8 @@
 # (see e.g. src/TestCases/vortex_parameters.jl). To add a tool: build a new
 # `ParameterSchema` and call `register_schema!`.
 
+const PARAMETER_TYPES = (Float64, Int, Bool, String, Vector{Float64}, Vector{Int}, Vector{String})
+
 """
     Required()
 
@@ -25,7 +27,8 @@ const REQUIRED = Required()
 
 Specification of one user parameter.
 
-- `type`: one of `Float64`, `Int`, `Bool`, `String`, `Vector{Float64}`.
+- `type`: one of `Float64`, `Int`, `Bool`, `String`, `Vector{Float64}`,
+  `Vector{Int}`, `Vector{String}`.
 - `default`: default value, or `REQUIRED`.
 - `units`: physical units as a plain string (`"deg"`, `"m"`, `"s"`, `"m s-1"`,
   `""` for dimensionless or non-numeric parameters).
@@ -45,7 +48,7 @@ end
 
 function ParameterSpec(name, type, default; units = "", description = "",
                        allowed = nothing, bounds = nothing)
-    type in (Float64, Int, Bool, String, Vector{Float64}) ||
+    type in PARAMETER_TYPES ||
         throw(ArgumentError("unsupported parameter type $type for '$name'"))
     allowed = allowed === nothing ? nothing : Vector{Any}(collect(allowed))
     bounds = bounds === nothing ? nothing : (Float64(bounds[1]), Float64(bounds[2]))

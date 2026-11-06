@@ -44,6 +44,17 @@ using Enoch: read_parameters, validate_parameters, describe_parameters, section_
         end
     end
 
+    @testset "integer and string vectors" begin
+        schema = ParameterSchema("test_vectors", "test",
+                                 ["s" => [ParameterSpec("ids", Vector{Int}, [1]; bounds = (0, 10)),
+                                          ParameterSpec("names", Vector{String}, ["a"])]])
+        p = validate_parameters(Dict("s" => Dict("ids" => [1, 2], "names" => ["x", "y"])), schema)
+        @test p["s"]["ids"] == [1, 2] && p["s"]["names"] == ["x", "y"]
+        @test_throws ParameterError validate_parameters(Dict("s" => Dict("ids" => [1.5])), schema)
+        @test_throws ParameterError validate_parameters(Dict("s" => Dict("ids" => [11])), schema)
+        @test_throws ParameterError validate_parameters(Dict("s" => Dict("names" => [1])), schema)
+    end
+
     @testset "cross-parameter checks" begin
         @test_throws ParameterError validate_parameters(
             Dict("grid" => Dict("lon_min_deg" => 5.0, "lon_max_deg" => 1.0)), "vortex")

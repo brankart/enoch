@@ -1,0 +1,14 @@
+# Label A: two Gaussian clouds, released at day 0 and day 1.
+[seeding]
+method = "gaussian"
+label = "A"
+output_file = "work/particles_{label}.nc"
+rng_seed = 1
+
+[gaussian]
+center_lon_deg = [0.0, 3.0]
+center_lat_deg = [46.0, 44.0]
+sigma_deg = 0.2
+particles_per_center = 1000
+depth_m = 10.0
+release_times_s = [0.0, 86400.0]

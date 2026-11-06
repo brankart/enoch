@@ -1,0 +1,11 @@
+# Label B: explicit points.
+[seeding]
+method = "points"
+label = "B"
+output_file = "work/particles_{label}.nc"
+
+[points]
+lon_deg = [-1.0, 0.0, 1.0]
+lat_deg = [45.0, 47.0, 45.0]
+depth_m = [10.0, 10.0, 10.0]
+release_time_s = [0.0, 0.0, 0.0]

@@ -78,3 +78,35 @@ Distance along the sphere of radius `R` [m] between two points [deg].
 """
 great_circle_distance(R, lon1, lat1, lon2, lat2) =
     R * angular_distance(lonlat_to_xyz(lon1, lat1), lonlat_to_xyz(lon2, lat2))
+
+"""
+    tangent_to_sphere(lon0, lat0, ξ, η) -> (lon, lat)
+
+Exponential map at (lon0, lat0): the point reached by moving along a great
+circle by the angle ρ = √(ξ² + η²) [rad] in the direction of the tangent
+vector ξ e_east + η e_north (ξ, η in radians). Longitude is returned within
+±180° of lon0.
+"""
+function tangent_to_sphere(lon0, lat0, ξ, η)
+    ρ = hypot(ξ, η)
+    ρ == 0 && return Float64(lon0), Float64(lat0)
+    c = lonlat_to_xyz(lon0, lat0)
+    e, n = east_north_basis(lon0, lat0)
+    direction = add3(scale3(ξ / ρ, e), scale3(η / ρ, n))
+    p = add3(scale3(cos(ρ), c), scale3(sin(ρ), direction))
+    return xyz_to_lonlat(p; lon_reference = lon0)
+end
+
+"""
+    sphere_to_tangent(lon0, lat0, lon, lat) -> (ξ, η) [rad]
+
+Inverse of `tangent_to_sphere` (logarithmic map), for points closer than π.
+"""
+function sphere_to_tangent(lon0, lat0, lon, lat)
+    c, p = lonlat_to_xyz(lon0, lat0), lonlat_to_xyz(lon, lat)
+    ρ = angular_distance(c, p)
+    ρ == 0 && return 0.0, 0.0
+    t = add3(p, scale3(-dot3(c, p), c))            # component of p tangent at c
+    e, n = east_north_basis(lon0, lat0)
+    return ρ * dot3(t, e) / norm3(t), ρ * dot3(t, n) / norm3(t)
+end
