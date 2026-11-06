@@ -41,6 +41,21 @@ velocity is not exactly non-divergent and its normal component at a coast is
 not exactly 0. Another scheme can be added as a new `interpolation_scheme`
 (see `src/Interpolation/linear.jl`).
 
+## Tracer interpolation: scheme `masked_linear` (`src/Interpolation/masked.jl`)
+
+Tracers (T points, T levels) are sampled at the particle positions at every
+output time. Trilinear weights of the 8 surrounding T points are set to 0 on
+land (tmask = 0) and renormalised, f = Σ_ocean w_k f_k / Σ_ocean w_k, then
+the result is interpolated linearly in time. Land values (0 in NEMO output)
+therefore never bias the sample near coasts; the value is NaN if every point
+with non-zero weight is land. Exact for fields linear in each direction away
+from land.
+
+Measured on the vortex example (`examples/vortex_ensemble`, 0.1° grid, RK4,
+20 days): the conserved tracer `angdist` (angular distance to the centre)
+varies along trajectories by 5e-4° (median) to 3.5e-3° (max, ≈ 0.4 km),
+the sum of the interpolation error of the tracer and the radial drift.
+
 ## Time window
 
 Each field keeps only the records needed by the current step

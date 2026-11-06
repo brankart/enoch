@@ -94,6 +94,7 @@ recognise the files as CF-compliant.
 | `trajectory` | (trajectory) | particle id (`cf_role = trajectory_id`) |
 | `time` | (obs) | output time, `seconds since <origin>` |
 | `lon`, `lat`, `depth` | (trajectory, obs) | positions (Float64 or Float32: `precision`) |
+| `<tracer>` | (trajectory, obs) | tracer values sampled at the positions (`[tracers] names`; units and long_name copied from the input files; NaN where no position) |
 | `release_time`, `source` | (trajectory) | from the particle file |
 | `status` | (trajectory) | final status, `flag_values` 0–4, `flag_meanings` not_released active lost_coast lost_bottom lost_open_boundary |
 | `time_lost`, `lon_lost`, `lat_lost`, `depth_lost` | (trajectory) | time and position where the particle was lost |

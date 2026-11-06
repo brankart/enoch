@@ -49,6 +49,14 @@ const ADVECT_SCHEMA = ParameterSchema(
         "advection" => ADVECTION_SPECS,
         "boundaries" => BOUNDARY_SPECS,
         "diffusion" => DIFFUSION_SPECS,
+        "tracers" => [
+            ParameterSpec("names", Vector{String}, String[];
+                          description = "tracer variables sampled at the particle positions at output times"),
+            ParameterSpec("files", Vector{String}, String[];
+                          description = "file pattern of each tracer (same rules as u_files)"),
+            ParameterSpec("interpolation", String, "masked_linear"; allowed = ["masked_linear"],
+                          description = "interpolation of tracers (ocean points only)"),
+        ],
         "output" => [
             ParameterSpec("directory", String, "output"; description = "output directory"),
             ParameterSpec("prefix", String, "traj"; description = "prefix of trajectory file names"),
@@ -64,6 +72,8 @@ const ADVECT_SCHEMA = ParameterSchema(
     checks = [
         p -> isempty(p["ensemble"]["members"]) ? "[ensemble] members is empty" : nothing,
         p -> isempty(p["particles"]["labels"]) ? "[particles] labels is empty" : nothing,
+        p -> length(p["tracers"]["names"]) == length(p["tracers"]["files"]) ? nothing :
+             "[tracers] names and files must have the same length",
         p -> all(l -> occursin(r"^[A-Za-z0-9_.-]+$", l), p["particles"]["labels"]) ? nothing :
              "[particles] labels may only contain letters, digits, '_', '.', '-'",
         p -> occursin(r"^[A-Za-z0-9_.-]+$", p["output"]["prefix"]) ? nothing :
@@ -101,6 +111,25 @@ function member_velocity(params, grid, member)
     velocity = GriddedVelocity(grid, sources...; nslots,
                                interpolation = params["advection"]["interpolation"])
     return velocity, origins[1]
+end
+
+"""
+    member_tracers(params, grid, member, origin) -> TracerSampler
+
+Tracer fields of one member (same time origin as the velocity).
+"""
+function member_tracers(params, grid, member, origin)
+    tr, inp = params["tracers"], params["input"]
+    digits = params["ensemble"]["member_digits"]
+    sources = map(zip(tr["names"], tr["files"])) do (name, pattern)
+        s = NetCDFRecords(member_files(pattern, member, digits), name; time_var = inp["time_var"])
+        s.time_origin == origin ||
+            throw(ArgumentError("tracer $name: time origin \"$(s.time_origin)\" differs from velocity \"$origin\""))
+        s
+    end
+    attributes = [s.attributes for s in sources]
+    inp["load"] == "all" && (sources = map(load_all_records, sources))
+    return TracerSampler(grid, tr["names"], sources; attributes)
 end
 
 """
@@ -153,13 +182,15 @@ function run_advection(params; members = nothing, part = 1, nparts = 1, verbose 
               "(the well-mixed condition requires surface = \"reflect\")"
     end
     attributes = Dict{String, Any}("source" => "Enoch.jl v$(ENOCH_VERSION), enoch advect")
-    for section in ("input", "advection", "boundaries", "diffusion", "output"), (k, v) in params[section]
-        attributes["$(section).$(k)"] = v
+    for section in ("input", "advection", "boundaries", "diffusion", "tracers", "output"),
+        (k, v) in params[section]
+        attributes["$(section).$(k)"] = v isa AbstractVector ? join(v, ", ") : v
     end
 
     paths = String[]
     for member in members
         velocity, origin = member_velocity(params, grid, member)
+        tracers = member_tracers(params, grid, member, origin)
         for label in params["particles"]["labels"]
             seed = read_particle_file(replace(params["particles"]["files"], "{label}" => label))
             seed_origin = parse_time_units(seed.time_units)
@@ -176,12 +207,15 @@ function run_advection(params; members = nothing, part = 1, nparts = 1, verbose 
                                           time_units = "seconds since $origin",
                                           precision = params["output"]["precision"],
                                           deflate_level = params["output"]["deflate_level"],
-                                          attributes = meta, overwrite = params["output"]["overwrite"])
+                                          attributes = meta, overwrite = params["output"]["overwrite"],
+                                          tracers = [n => a for (n, a) in zip(tracers.names, tracers.attributes)])
+            output(p, t, n) = n % every == 0 &&
+                record!(writer, p, t, ntracers(tracers) == 0 ? () : sample!(tracers, p, t))
             elapsed = @elapsed try
                 advect!(particles, velocity, grid; advection_kwargs(adv)...,
                         duration_s = adv["duration_s"], boundaries = bc,
                         diffusion = random_walk(params["diffusion"], member, label),
-                        callback = (p, t, n) -> n % every == 0 && record!(writer, p, t))
+                        callback = output)
             finally
                 close_trajectory_file!(writer, particles)
             end

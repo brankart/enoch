@@ -39,9 +39,11 @@ include("Particles/particles.jl")
 include("Fields/record_sources.jl")
 include("Fields/field_window.jl")
 include("Fields/velocity_fields.jl")
+include("Fields/tracer_sampler.jl")
 
 include("Interpolation/index_search.jl")
 include("Interpolation/linear.jl")
+include("Interpolation/masked.jl")
 
 include("Advection/coordinates.jl")
 include("Advection/timesteppers.jl")

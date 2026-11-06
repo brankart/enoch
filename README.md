@@ -13,11 +13,13 @@ Core code in Julia; visualization tools in Python (`visualization/`).
   interpolation of C-grid velocities read from NEMO-like files (regular
   lon-lat grids, file sequences, progressive loading), Euler/RK2/RK4,
   forward/backward, 2D/3D, boundary behaviour, threads, particle parts;
-- CF trajectory output (one file per label and member);
+- sub-grid diffusion (reproducible random walk, constant Kh, Kv) and
+  tracer tagging (tracers sampled at the particle positions);
+- trajectory output in a CF-based layout (one file per label and member);
 - the analytic axisymmetric vortex test case and its accuracy check.
 
-Not yet available: sub-grid diffusion, tracer tagging, connectivity
-diagnostics, curvilinear NEMO and CROCO grids, MPI/GPU.
+Not yet available: connectivity diagnostics, curvilinear NEMO and CROCO
+grids, Kv read from model files, MPI/GPU.
 
 ## Installation
 

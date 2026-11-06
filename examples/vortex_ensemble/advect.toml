@@ -1,4 +1,5 @@
-# Advect labels A and B for both members during 20 days.
+# Advect labels A and B for both members during 20 days, tagging the particles
+# with the tracer angdist.
 [input]
 grid_file = "work/member1/vortex_mesh_mask.nc"
 u_files = "work/member{member}/vortex_grid_U_*.nc"
@@ -20,6 +21,13 @@ duration_s = 1728000.0
 
 [boundaries]
 surface = "clamp"
+
+[diffusion]
+kh_m2_s = 0.0          # set > 0 for sub-grid diffusion
+
+[tracers]
+names = ["angdist"]    # angular distance to the vortex centre: conserved along exact trajectories
+files = ["work/member{member}/vortex_grid_T_*.nc"]
 
 [output]
 directory = "work/output"

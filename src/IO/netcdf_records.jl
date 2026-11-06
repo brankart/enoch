@@ -63,12 +63,14 @@ struct NetCDFRecords <: AbstractRecordSource
     times :: Vector{Float64}       # [s since origin]
     time_origin :: String
     size3 :: NTuple{3, Int}
+    attributes :: Dict{String, Any}   # units, long_name, standard_name of the variable
 end
 
 function NetCDFRecords(files, varname; time_var = "time_counter")
     isempty(files) && throw(ArgumentError("no file given for variable $varname"))
     file_index, local_index, times = Int[], Int[], Float64[]
     origin, size3 = "", (0, 0, 0)
+    attributes = Dict{String, Any}()
     for (f, path) in enumerate(files)
         NCDataset(path) do ds
             haskey(ds, varname) || throw(ArgumentError("$path: variable '$varname' not found"))
@@ -79,7 +81,12 @@ function NetCDFRecords(files, varname; time_var = "time_counter")
                 throw(ArgumentError("$path: '$varname' must have dimensions (x, y, z, $time_var) " *
                                     "in Julia order, found $dims"))
             factor, o = parse_time_units(ds[time_var].attrib["units"])
-            f == 1 && (origin = o; size3 = size(v)[1:3])
+            if f == 1
+                origin, size3 = o, size(v)[1:3]
+                for a in ("units", "long_name", "standard_name")
+                    haskey(v.attrib, a) && (attributes[a] = v.attrib[a])
+                end
+            end
             o == origin || throw(ArgumentError("$path: time origin \"$o\" differs from \"$origin\""))
             size(v)[1:3] == size3 || throw(ArgumentError("$path: '$varname' size differs from first file"))
             raw = ds[time_var].var[:]
@@ -91,7 +98,7 @@ function NetCDFRecords(files, varname; time_var = "time_counter")
     issorted(times; lt = <=) ||
         throw(ArgumentError("times of '$varname' are not strictly increasing across files $(files)"))
     return NetCDFRecords(collect(String, files), String(varname), file_index, local_index, times,
-                         origin, size3)
+                         origin, size3, attributes)
 end
 
 record_times(s::NetCDFRecords) = s.times

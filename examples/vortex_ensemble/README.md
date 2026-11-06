@@ -2,7 +2,9 @@
 
 Runs the whole chain on analytic fields: two members (the same Gaussian
 vortex rotating counterclockwise and clockwise), two labels (Gaussian clouds
-`A`, explicit points `B`), 20 days of RK4 advection, outputs every 6 hours.
+`A`, explicit points `B`), 20 days of RK4 advection, outputs every 6 hours,
+particles tagged with the tracer `angdist` (angular distance to the vortex
+centre, conserved along exact trajectories).
 
 ```sh
 cd examples/vortex_ensemble

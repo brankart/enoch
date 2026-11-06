@@ -15,6 +15,11 @@
    read, the particles are advected (see [numerics.md](numerics.md)) and the
    trajectories are written to their own file.
 
+Options: `[diffusion]` (sub-grid random walk with constant Kh, Kv; use
+`[boundaries] surface = "reflect"` with Kv > 0), `[tracers]` (variables and
+file patterns of tracers sampled at output times, same `{member}`/`*` rules
+and time axis as the velocity).
+
 The same particle file is used for every member, so that differences
 between members come from the velocity fields only.
 
