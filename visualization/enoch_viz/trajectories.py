@@ -124,7 +124,7 @@ def plot_trajectories(paths, grid=None, color="source", max_particles=500, seed=
     nrows = int(np.ceil(len(trajs) / ncols))
     aspect = 1 / np.cos(np.deg2rad(0.5 * (extent[2] + extent[3])))
     width = 4.2 * ncols
-    height = 4.2 * nrows * (extent[3] - extent[2]) * aspect / (extent[1] - extent[0]) + 0.5
+    height = 4.2 * nrows * (extent[3] - extent[2]) * aspect / (extent[1] - extent[0]) + 1.0
     with plt.rc_context(style.rc()):
         fig, axes = plt.subplots(nrows, ncols, figsize=(width, max(height, 2.5)), squeeze=False,
                                  sharex=True, sharey=True, constrained_layout=True)

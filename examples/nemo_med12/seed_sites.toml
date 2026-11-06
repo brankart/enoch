@@ -1,0 +1,19 @@
+# Three release sites in the Mediterranean (Gaussian clouds, σ = 0.15°, 10 m),
+# released at the centre of the first 5-day record (1979-06-29 12:00).
+# Time origin = that of the NEMO files.
+[seeding]
+method = "gaussian"
+label = "sites"
+output_file = "work/particles_{label}.nc"
+time_origin = "1949-12-01 00:00:00"
+grid_file = "data/mesh_mask_MED12_v75_full.nc"
+grid_type = "curvilinear"
+rng_seed = 1
+
+[gaussian]
+center_lon_deg = [4.5, 12.0, 25.0]      # Gulf of Lion, Strait of Sicily, Cretan Passage
+center_lat_deg = [42.8, 37.0, 34.5]
+sigma_deg = 0.15
+particles_per_center = 2000
+depth_m = 10.0
+release_times_s = [933336000.0]

@@ -49,6 +49,12 @@ configurable and must be checked against real files.
   `e3t_1d`, `tmask`. The grid must be a regular lon-lat grid (checked to
   1e-6°) with U/V points half a cell east/north of T points. Bottom face =
   `gdepw_1d[nz] + e3t_1d[nz]`. The sphere radius is a parameter (not in NEMO files).
+- **Curvilinear grid** (`grid_type = "curvilinear"`): NEMO mesh_mask with
+  `glam*`, `gphi*`, `e1*`, `e2*` at T, U, V, F points, `gdept_1d`,
+  `gdepw_1d`, `e3t_1d`, `tmask`, and `e3t_0` (partial bottom cells; full
+  cells assumed if absent). Tested with `mesh_mask_MED12_v75_full.nc`.
+  Velocities must be the grid-oriented components written by NEMO
+  (e.g. `vozocrtx`, `vomecrty`, `vovecrtz`).
 - **Velocity** (`u_files`, `v_files`, `w_files`): path patterns where
   `{member}` is replaced by the member number (zero-padded to
   `member_digits`) and `*` (file names only) matches a sequence of files,
@@ -58,7 +64,9 @@ configurable and must be checked against real files.
   <origin>`; converted to seconds since origin; times must increase strictly
   across the sequence. u, v and w must have the same records and origin.
   Calendars are not interpreted (only offsets are used).
-- **Values**: CF-decoded (scale_factor/add_offset); missing values → 0.
+- **Values**: CF-decoded (scale_factor/add_offset); missing and non-finite
+  values (NaN occur on land in the MED12 files) → 0; on curvilinear grids
+  the model masks are also applied.
 - `load = "all"` reads every record at the start; `"progressive"` keeps
   only the records needed by the current time step.
 

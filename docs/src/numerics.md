@@ -15,6 +15,51 @@ R is the sphere radius (grid parameter, default 6 371 229 m), with no
 correction for depth (thin shell). The equations are singular at the poles;
 grids must not include them.
 
+## Curvilinear grids (`grid_type = "curvilinear"`, `src/Grids/curvilinear_cgrid.jl`)
+
+NEMO grids such as ORCA extractions (MED12) are orthogonal curvilinear grids:
+longitude varies along j and latitude along i (up to 0.9° and 3.3° across
+MED12), and NEMO's u, v are the components along the grid directions i, j,
+not eastward/northward. Particles are therefore advected in index space:
+
+    dξ/dt = u / e1u,   dη/dt = v / e2v,   dz/dt = −w
+
+with (ξ, η) the fractional T-point indices (ξ = i at T(i, j)). The ratios
+u·umask/e1u and v·vmask/e2v (s⁻¹) are formed when a record is loaded and
+interpolated with the `linear` scheme in index space; no vector rotation is
+involved. Masks are applied on load, so land values of the files (0, fill
+values or NaN) never enter the interpolation.
+
+- **Positions.** (lon, lat) at (ξ, η) is the bilinear interpolation of the
+  T-point coordinates; the inverse (`locate`) solves the bilinear map in a
+  cell by Newton iteration and walks across cells from a lookup table
+  (round trip 6e-13 index units, 1.3 µs per point on MED12).
+- **Diffusion.** Increments ΔE, ΔN [m] along i, j become Δξ = ΔE/e1t,
+  Δη = ΔN/e2t (orthogonal grid; e1t, e2t interpolated at the position).
+- **Vertical.** Reference z-levels (gdept_1d, gdepw_1d) are used for
+  interpolation; each water column has its own bottom H = Σ tmask e3t_0
+  (partial bottom cells) for the bottom boundary. In a partial bottom cell,
+  w still vanishes at the reference depth of the next W level, slightly
+  below H (approximation of the simple scheme). Fixed level depths are
+  assumed (no variable volume, z*): to be confirmed for the MED12 runs.
+- **Time.** 5-day mean fields are interpolated linearly between the centres
+  of the averaging intervals (time_counter).
+
+Validation on a rotated lon-lat grid (tilt 30°, curvilinear in geographic
+coordinates, exact scale factors and grid directions), Gaussian vortex,
+RK4, one period: position errors 66–835 m on a 0.1° grid and 9–212 m on a
+0.05° grid (ratios 3.8–4.0: 2nd order), radial drift < 7 m;
+diffusion variance 4 Kh T within 3 %; file-based runs bit-identical to
+in-memory runs (`test/test_curvilinear.jl`).
+
+Checks on the real MED12 fields (`examples/nemo_med12/checks.jl`, 6000
+particles): one 60 s Euler step reproduces |(u, v)| dt with relative error
+7e-5 (median, max 9e-4) and the direction of (u, v) relative to the grid
+axis within 0.004° (median, max 0.04°); 5 days forward + 5 days backward
+(RK4, Δt = 900 s) return within 2e-7 m (median, max 0.4 mm) for a median
+net displacement of 28.5 km; members 001 and 002 separate by 0.7–5.9 km
+(median per site) in 5 days.
+
 ## Velocity interpolation: scheme `linear`
 
 Each component is interpolated from its own C-grid points:
