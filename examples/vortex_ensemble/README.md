@@ -11,7 +11,9 @@ cd examples/vortex_ensemble
 sh run.sh
 ```
 
-Everything is written in `work/` (ignored by Git; delete it to rerun):
+Everything is written in `work/` (ignored by Git; delete it to rerun),
+including figures (`map_A_sites.png`, `map_A_angdist.png`, `anim_A_m1.gif`)
+when the Python environment of `visualization/` exists:
 velocity files `work/member{1,2}/`, particle files `work/particles_{A,B}.nc`,
 trajectories `work/output/traj_{A,B}_m{1,2}.nc` (CF trajectory layout).
 Members can also be run separately, e.g.

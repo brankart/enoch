@@ -16,7 +16,9 @@ Core code in Julia; visualization tools in Python (`visualization/`).
 - sub-grid diffusion (reproducible random walk, constant Kh, Kv) and
   tracer tagging (tracers sampled at the particle positions);
 - trajectory output in a CF-based layout (one file per label and member);
-- the analytic axisymmetric vortex test case and its accuracy check.
+- the analytic axisymmetric vortex test case and its accuracy check;
+- Python figures: trajectory maps (members as small multiples, coloured by
+  release site or tracer) and animations (`visualization/`).
 
 Not yet available: connectivity diagnostics, curvilinear NEMO and CROCO
 grids, Kv read from model files, MPI/GPU.
@@ -68,6 +70,7 @@ See `examples/vortex_ensemble/` for a complete run and
 
 ```sh
 julia --project=. -e 'using Pkg; Pkg.test()'
+cd visualization && .venv/bin/python -m unittest discover -s tests
 ```
 
 ## Repository layout
@@ -91,7 +94,7 @@ julia --project=. -e 'using Pkg; Pkg.test()'
 | `validation/` | validation cases and configurations |
 | `examples/` | complete example runs |
 | `docs/` | documentation (`docs/src`) and decision records (`docs/decisions`) |
-| `visualization/` | Python visualization tools |
+| `visualization/` | Python visualization tools (`enoch_viz`, see its README) |
 
 ## Licence
 

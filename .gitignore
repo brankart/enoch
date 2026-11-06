@@ -12,3 +12,6 @@ validation/**/output/
 
 # Example outputs
 examples/**/work/
+
+# Python tests
+visualization/**/__pycache__/
