@@ -28,6 +28,33 @@ const BOUNDARY_SPECS = [
                   description = "particles leaving the domain or entering its outermost row"),
 ]
 
+const DIFFUSION_SPECS = [
+    ParameterSpec("kh_m2_s", Float64, 0.0; units = "m2 s-1", bounds = (0, 1e8),
+                  description = "horizontal diffusivity Kh (0 = no horizontal diffusion)"),
+    ParameterSpec("kv_m2_s", Float64, 0.0; units = "m2 s-1", bounds = (0, 1e4),
+                  description = "vertical diffusivity Kv (0 = no vertical diffusion; 3d mode only)"),
+    ParameterSpec("kv_source", String, "constant"; allowed = ["constant"],
+                  description = "origin of Kv (reading Kv from model files: planned)"),
+    ParameterSpec("seed", Int, 1; bounds = (0, typemax(Int)),
+                  description = "seed of the random walk (counter-based, reproducible)"),
+    ParameterSpec("same_noise_for_all_members", Bool, false;
+                  description = "use the same random increments in every member (else independent)"),
+]
+
+"""
+    random_walk(section, member, label) -> RandomWalk or nothing
+
+Sub-grid diffusion from a validated `[diffusion]` section (nothing if
+Kh = Kv = 0). The random stream depends on the seed, the label and, unless
+`same_noise_for_all_members`, the member.
+"""
+function random_walk(section, member, label)
+    section["kh_m2_s"] == 0 && section["kv_m2_s"] == 0 && return nothing
+    noise_member = section["same_noise_for_all_members"] ? 0 : member
+    return RandomWalk(; kh_m2_s = section["kh_m2_s"], kv_m2_s = section["kv_m2_s"],
+                        seed = section["seed"], member = noise_member, label)
+end
+
 """Boundary conditions from a validated `[boundaries]` section."""
 boundary_conditions(section) =
     BoundaryConditions(; surface = section["surface"], coast = section["coast"],

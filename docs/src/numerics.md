@@ -63,11 +63,44 @@ release time (release times must lie on the clock; releases before the
 start of the run are rejected). A particle released on land or outside the
 domain is lost immediately.
 
+## Sub-grid diffusion (`[diffusion]`, `src/Advection/diffusion.jl`)
+
+Random walk, Itô form, depth z positive downward:
+
+    dX_h = u_h dt + √(2 Kh) dW_h
+    dz   = (−w + ∂Kv/∂z) dt + √(2 Kv) dW_z
+
+Kh, Kv in m² s⁻¹ (constant for now; `kv_m2_s = 0`, `kh_m2_s = 0` disable
+them). The drift ∂Kv/∂z (Visser 1997, Mar. Ecol. Prog. Ser. 158, 275–281)
+vanishes for constant Kv and is already part of the interface for Kv read
+from model files (planned, `kv_source`).
+
+Scheme: after each deterministic step, increments ΔE, ΔN = √(2 Kh |Δt|) ξ
+(converted to degrees at the current latitude) and Δz = √(2 Kv |Δt|) ξ +
+∂Kv/∂z |Δt| are added, then boundary conditions are applied. Exact in
+distribution for constant K; O(Δt) splitting error with advection. The same
+walk is used backward in time.
+
+Random numbers are counter-based: ξ is a function of (seed, member, label,
+particle id, step, component) only (SplitMix64 finaliser, Steele et al.
+2014; Box-Muller). Runs are bit-reproducible whatever the threads, parts or
+particle order. Members get independent noise unless
+`same_noise_for_all_members = true`.
+
+With Kv > 0 use `surface = "reflect"`: reflection keeps a well-mixed
+distribution, clamping accumulates particles at z = 0 (a warning is issued).
+Particles reaching the bottom by diffusion are lost (boundary rule).
+
+Measured (`test/test_diffusion.jl`, 20 000 particles, no flow):
+var(ΔE)/(2 Kh T) = 1.002, var(ΔN)/(2 Kh T) = 0.999 (Kh = 100 m² s⁻¹, T = 1 day);
+reflected walk E[z²]/(z₀² + 2 Kv T) = 1.003 (exact relation for a reflected
+Gaussian walk); with clamping 3.3 % of the particles sit exactly at z = 0.
+
 ## Boundary behaviour (applied after each complete step)
 
 | Boundary | Option | Behaviour |
 |---|---|---|
-| surface | `clamp` (default) / `reflect` | z < 0 replaced by 0 / by −z; never lost |
+| surface | `clamp` (default) / `reflect` | z < 0 replaced by 0 / by −z; never lost (use `reflect` with vertical diffusion) |
 | coast | `lost` | particle in a land T cell of a land column (land at surface) |
 | bottom | `lost` | below the bottom face, or in a land T cell of a column that is ocean at the surface (includes lateral contact with a bathymetry step) |
 | open boundary | `lost` | outside the grid, non-finite position, or in an ocean T cell of the outermost row (where stencils end) |

@@ -12,4 +12,5 @@ using Enoch
     include("test_advection.jl")
     include("test_seeding.jl")
     include("test_advect_run.jl")
+    include("test_diffusion.jl")
 end

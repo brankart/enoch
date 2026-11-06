@@ -12,9 +12,10 @@
 """
     advect!(particles, velocity, grid; timestep_s, duration_s, start_time_s = 0,
             timestepper = "rk4", direction = "forward", mode = "3d",
-            boundaries = BoundaryConditions(), callback = nothing)
+            boundaries = BoundaryConditions(), diffusion = nothing, callback = nothing)
 
-Advect `particles` in place. `velocity` is a `GriddedVelocity` or an
+Advect `particles` in place. `diffusion` is `nothing` or a `RandomWalk`
+(sub-grid diffusion applied after each deterministic step, src/Advection/diffusion.jl). `velocity` is a `GriddedVelocity` or an
 `AnalyticVelocity`; `grid` is used for boundary conditions and the sphere
 radius. `callback(particles, t, n)` is called at the start (n = 0, after the
 releases at the start time) and after each step n (time t).
@@ -23,7 +24,7 @@ Returns `particles`.
 function advect!(particles::Particles, velocity, grid::RegularLonLatCGrid;
                  timestep_s, duration_s, start_time_s = 0.0, timestepper = "rk4",
                  direction = "forward", mode = "3d", boundaries = BoundaryConditions(),
-                 callback = nothing)
+                 diffusion = nothing, callback = nothing)
     timestep_s > 0 || throw(ArgumentError("timestep_s must be positive"))
     duration_s >= 0 || throw(ArgumentError("duration_s must be ≥ 0"))
     timestepper in TIMESTEPPERS ||
@@ -31,6 +32,8 @@ function advect!(particles::Particles, velocity, grid::RegularLonLatCGrid;
     direction in ("forward", "backward") ||
         throw(ArgumentError("direction must be \"forward\" or \"backward\""))
     mode in ("3d", "2d") || throw(ArgumentError("mode must be \"3d\" or \"2d\""))
+    mode == "2d" && uses_vertical_diffusion(diffusion) &&
+        throw(ArgumentError("vertical diffusion (Kv > 0) is not allowed in 2d mode"))
 
     nsteps = round(Int, duration_s / timestep_s)
     abs(nsteps * timestep_s - duration_s) <= 1e-9 * max(duration_s, timestep_s) ||
@@ -51,7 +54,8 @@ function advect!(particles::Particles, velocity, grid::RegularLonLatCGrid;
         t = t_start + n * dt
         ensure_window!(velocity, t, t + dt)
         t_next = t_start + (n + 1) * dt
-        step_particles!(stepper, particles, velocity, grid, boundaries, three_d, t, dt, t_next)
+        step_particles!(stepper, particles, velocity, grid, boundaries, diffusion, three_d,
+                        n + 1, t, dt, t_next)
         # Particles released at t_next appear at their initial position in
         # the output at t_next, and move from the next step on.
         release!(particles, grid, t_next, dt)
@@ -88,13 +92,16 @@ function release!(p::Particles, grid, t, dt)
     end
 end
 
+# `step` is the index of the step (1-based, used as random-number counter);
 # `t_next` (= t + dt computed from the clock) is the recorded loss time.
-function step_particles!(stepper, p::Particles, velocity, grid, bc, three_d, t, dt, t_next)
+function step_particles!(stepper, p::Particles, velocity, grid, bc, diffusion, three_d,
+                         step, t, dt, t_next)
     R = grid.earth_radius_m
     f(x, τ) = lonlat_tendency(velocity, R, three_d, x[1], x[2], x[3], τ)
     Threads.@threads for i in eachindex(p.id)
         @inbounds if p.status[i] == ACTIVE
             x = advance(stepper, f, (p.lon[i], p.lat[i], p.depth[i]), t, dt)
+            x = diffuse(diffusion, x, p.id[i], step, t_next, dt, R)
             depth = apply_surface(bc, x[3])
             status = classify_position(grid, x[1], x[2], depth)
             p.lon[i], p.lat[i], p.depth[i] = x[1], x[2], depth

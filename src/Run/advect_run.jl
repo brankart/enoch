@@ -48,6 +48,7 @@ const ADVECT_SCHEMA = ParameterSchema(
         ],
         "advection" => ADVECTION_SPECS,
         "boundaries" => BOUNDARY_SPECS,
+        "diffusion" => DIFFUSION_SPECS,
         "output" => [
             ParameterSpec("directory", String, "output"; description = "output directory"),
             ParameterSpec("prefix", String, "traj"; description = "prefix of trajectory file names"),
@@ -147,8 +148,12 @@ function run_advection(params; members = nothing, part = 1, nparts = 1, verbose 
     grid = read_grid(inp["grid_file"]; grid_type = inp["grid_type"],
                      earth_radius_m = inp["earth_radius_m"])
     bc = boundary_conditions(params["boundaries"])
+    if params["diffusion"]["kv_m2_s"] > 0 && params["boundaries"]["surface"] == "clamp"
+        @warn "vertical diffusion with surface = \"clamp\": particles accumulate at the surface " *
+              "(the well-mixed condition requires surface = \"reflect\")"
+    end
     attributes = Dict{String, Any}("source" => "Enoch.jl v$(ENOCH_VERSION), enoch advect")
-    for section in ("input", "advection", "boundaries", "output"), (k, v) in params[section]
+    for section in ("input", "advection", "boundaries", "diffusion", "output"), (k, v) in params[section]
         attributes["$(section).$(k)"] = v
     end
 
@@ -175,6 +180,7 @@ function run_advection(params; members = nothing, part = 1, nparts = 1, verbose 
             elapsed = @elapsed try
                 advect!(particles, velocity, grid; advection_kwargs(adv)...,
                         duration_s = adv["duration_s"], boundaries = bc,
+                        diffusion = random_walk(params["diffusion"], member, label),
                         callback = (p, t, n) -> n % every == 0 && record!(writer, p, t))
             finally
                 close_trajectory_file!(writer, particles)
