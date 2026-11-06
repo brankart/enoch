@@ -7,4 +7,5 @@ using Enoch
     include("test_grid.jl")
     include("test_vortex.jl")
     include("test_vortex_files.jl")
+    include("test_particles_fields.jl")
 end

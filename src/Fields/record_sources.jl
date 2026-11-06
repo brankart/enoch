@@ -1,0 +1,53 @@
+# Sources of field records (one 3D snapshot per time record).
+#
+# A source provides:
+#   record_times(source)         -> Vector{Float64}, increasing [s]
+#   record_size(source)          -> (nx, ny, nz)
+#   load_record!(dest, source, n) copies record n into dest (nx, ny, nz)
+# The time window (field_window.jl) only loads the records it needs, so a
+# file-based source (to be added with the NEMO reader) reads data
+# progressively in time.
+
+abstract type AbstractRecordSource end
+
+"""
+    ArrayRecords(data, times)
+
+In-memory source: `data[:, :, :, n]` is the record at time `times[n]` [s].
+"""
+struct ArrayRecords <: AbstractRecordSource
+    data :: Array{Float64, 4}
+    times :: Vector{Float64}
+    function ArrayRecords(data, times)
+        size(data, 4) == length(times) ||
+            throw(DimensionMismatch("data has $(size(data, 4)) records, times has $(length(times))"))
+        check_record_times(times)
+        return new(data, collect(Float64, times))
+    end
+end
+
+"""
+    ConstantRecords(field, times)
+
+Source of a steady field: every record equals the 3D array `field`.
+"""
+struct ConstantRecords <: AbstractRecordSource
+    field :: Array{Float64, 3}
+    times :: Vector{Float64}
+    function ConstantRecords(field, times)
+        check_record_times(times)
+        return new(field, collect(Float64, times))
+    end
+end
+
+function check_record_times(times)
+    isempty(times) && throw(ArgumentError("a field needs at least one time record"))
+    all(isfinite, times) && issorted(times; lt = <=) ||
+        throw(ArgumentError("record times must be finite and strictly increasing"))
+end
+
+record_times(s::Union{ArrayRecords, ConstantRecords}) = s.times
+record_size(s::ArrayRecords) = size(s.data)[1:3]
+record_size(s::ConstantRecords) = size(s.field)
+load_record!(dest, s::ArrayRecords, n) = copyto!(dest, view(s.data, :, :, :, n))
+load_record!(dest, s::ConstantRecords, n) = copyto!(dest, s.field)

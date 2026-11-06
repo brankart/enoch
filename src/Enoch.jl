@@ -16,7 +16,10 @@ export read_parameters, validate_parameters, describe_parameters, section_kwargs
        RegularLonLatCGrid,
        AxisymmetricVortex, SolidBodyRotation, GaussianVortex,
        velocity, speed, rotation_period, analytic_position,
-       generate_vortex
+       generate_vortex,
+       Particles, status_counts, NOT_RELEASED, ACTIVE, LOST_COAST, LOST_BOTTOM,
+       LOST_OPEN_BOUNDARY,
+       ArrayRecords, ConstantRecords, FieldWindow, GriddedVelocity, AnalyticVelocity
 
 include("Utils/constants.jl")
 
@@ -26,6 +29,12 @@ include("Parameters/read_parameters.jl")
 include("Geometry/spherical.jl")
 
 include("Grids/regular_lonlat_cgrid.jl")
+
+include("Particles/particles.jl")
+
+include("Fields/record_sources.jl")
+include("Fields/field_window.jl")
+include("Fields/velocity_fields.jl")
 
 include("IO/nemo_writer.jl")
 

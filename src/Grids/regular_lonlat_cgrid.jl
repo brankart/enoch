@@ -11,10 +11,11 @@
 # radius R, evaluated at the latitude of each point):
 #   e1 = R cos(φ) Δλ,   e2 = R Δφ     (Δλ, Δφ in radians) [m]
 #
-# Vertical: k = 1 at the surface, depth positive downward [m], uniform layers
-#   of thickness Δz = depth_max / nz:
-#   W(k) at depth (k - 1) Δz   (top face of cell k),
-#   T(k) at depth (k - 1/2) Δz.
+# Vertical (z-levels, full cells): k = 1 at the surface, depth positive
+#   downward [m]. W(k) is the top face of cell k (W(1) at depth 0), T(k) is
+#   inside cell k, the bottom face of cell nz is at depth_bottom_m.
+#   The keyword constructor builds uniform layers of thickness Δz = depth_max / nz:
+#   W(k) at (k - 1) Δz, T(k) at (k - 1/2) Δz.
 #
 # Masks (1 = ocean, 0 = land), following NEMO definitions:
 #   umask(i,j,k) = tmask(i,j,k) tmask(i+1,j,k), 0 at i = nx;
@@ -30,9 +31,12 @@ struct RegularLonLatCGrid
     lat_min_deg :: Float64
     dlon_deg :: Float64
     dlat_deg :: Float64
-    depth_max_m :: Float64
+    depth_t_m :: Vector{Float64}      # depth of T levels (nz)
+    depth_w_m :: Vector{Float64}      # depth of W levels = top faces (nz)
+    depth_bottom_m :: Float64         # bottom face of the last level
     earth_radius_m :: Float64
     land_border :: Bool
+    tmask :: Array{Int8, 3}           # (nx, ny, nz), 1 = ocean
 end
 
 """
@@ -64,8 +68,17 @@ function RegularLonLatCGrid(; lon_min_deg, lon_max_deg, lat_min_deg, lat_max_deg
     min_points = land_border ? 3 : 2
     nx >= min_points && ny >= min_points ||
         throw(ArgumentError("grid needs at least $min_points points per direction"))
+    dz = depth_max_m / nz
+    mask = ones(Int8, nx, ny, nz)
+    if land_border
+        mask[1, :, :] .= 0
+        mask[end, :, :] .= 0
+        mask[:, 1, :] .= 0
+        mask[:, end, :] .= 0
+    end
     return RegularLonLatCGrid(nx, ny, nz, lon_min_deg, lat_min_deg, dlon_deg, dlat_deg,
-                              depth_max_m, earth_radius_m, land_border)
+                              [(k - 0.5) * dz for k in 1:nz], [(k - 1) * dz for k in 1:nz],
+                              Float64(depth_max_m), earth_radius_m, land_border, mask)
 end
 
 function number_of_points(xmin, xmax, dx, name)
@@ -108,31 +121,22 @@ e1(g::RegularLonLatCGrid, point::Symbol) =
 e2(g::RegularLonLatCGrid, point::Symbol) =
     fill(g.earth_radius_m * deg2rad(g.dlat_deg), g.nx, g.ny)
 
-"""Layer thickness [m]."""
-layer_thickness(g::RegularLonLatCGrid) = g.depth_max_m / g.nz
-
 """Depth [m] of T levels (NEMO `gdept_1d`)."""
-depth_t(g::RegularLonLatCGrid) = [(k - 0.5) * layer_thickness(g) for k in 1:g.nz]
+depth_t(g::RegularLonLatCGrid) = g.depth_t_m
 
 """Depth [m] of W levels, top faces of T cells (NEMO `gdepw_1d`)."""
-depth_w(g::RegularLonLatCGrid) = [(k - 1) * layer_thickness(g) for k in 1:g.nz]
+depth_w(g::RegularLonLatCGrid) = g.depth_w_m
+
+"""Layer thicknesses [m] (NEMO `e3t_1d`)."""
+layer_thicknesses(g::RegularLonLatCGrid) = diff([g.depth_w_m; g.depth_bottom_m])
 
 """Land-sea mask (nx, ny, nz) at T points, 1 = ocean."""
-function tmask(g::RegularLonLatCGrid)
-    mask = ones(Int8, g.nx, g.ny, g.nz)
-    if g.land_border
-        mask[1, :, :] .= 0
-        mask[end, :, :] .= 0
-        mask[:, 1, :] .= 0
-        mask[:, end, :] .= 0
-    end
-    return mask
-end
+tmask(g::RegularLonLatCGrid) = g.tmask
 
 """Land-sea mask at points of type `point` (see definitions at top of file)."""
 function point_mask(g::RegularLonLatCGrid, point::Symbol)
     t = tmask(g)
-    point === :t && return t
+    point === :t && return copy(t)
     m = zeros(Int8, size(t))
     nx, ny = g.nx, g.ny
     if point === :u

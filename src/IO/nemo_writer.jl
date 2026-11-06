@@ -54,8 +54,8 @@ function write_nemo_mesh_mask(path, g::RegularLonLatCGrid; attributes = Dict{Str
                    attrib = ["units" => "m", "long_name" => "meridional scale factor at $(uppercase(p)) points"])
         end
 
-        dz = layer_thickness(g)
-        e3 = fill(dz, nx, ny, nz, 1)
+        dz = layer_thicknesses(g)
+        e3 = repeat(reshape(dz, 1, 1, nz, 1), nx, ny, 1, 1)
         for name in ("e3t_0", "e3u_0", "e3v_0")
             defVar(ds, name, e3, ("x", "y", "z", "t");
                    attrib = ["units" => "m", "long_name" => "vertical scale factor"])
@@ -70,7 +70,7 @@ function write_nemo_mesh_mask(path, g::RegularLonLatCGrid; attributes = Dict{Str
                attrib = ["units" => "m", "positive" => "down"])
         defVar(ds, "gdepw_1d", reshape(depth_w(g), nz, 1), ("z", "t");
                attrib = ["units" => "m", "positive" => "down"])
-        defVar(ds, "e3t_1d", fill(dz, nz, 1), ("z", "t"); attrib = ["units" => "m"])
+        defVar(ds, "e3t_1d", reshape(dz, nz, 1), ("z", "t"); attrib = ["units" => "m"])
 
         for point in (:t, :u, :v, :f)
             defVar(ds, "$(point)mask", reshape(point_mask(g, point), nx, ny, nz, 1),
