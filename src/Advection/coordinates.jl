@@ -41,3 +41,7 @@ end
 @inline vertical_state(g::Union{RegularLonLatCGrid, CurvilinearCGrid}, velocity, x, y, depth, t) = depth
 @inline physical_depth(g::Union{RegularLonLatCGrid, CurvilinearCGrid}, velocity, x, y, zs, t) = zs
 @inline surface_depth(g::Union{RegularLonLatCGrid, CurvilinearCGrid}, velocity, x, y, t) = 0.0
+
+"""Largest depth of the ocean on the grid [m] (bottom of the deepest column)."""
+maximum_depth(g::Union{RegularLonLatCGrid, CurvilinearCGrid}) = g.depth_bottom_m
+maximum_depth(g::CrocoGrid) = maximum(g.h[g.tmask[:, :, 1] .== 1]; init = 0.0)

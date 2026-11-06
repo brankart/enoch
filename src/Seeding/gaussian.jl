@@ -31,7 +31,7 @@ function seed_particles(::Val{:gaussian}, params, rng; grid = nothing)
     isempty(times) && throw(ArgumentError("[gaussian] release_times_s is empty"))
 
     depth = g["depth_m"]
-    depth < grid.depth_bottom_m ||
+    depth < maximum_depth(grid) ||
         throw(ArgumentError("[gaussian] depth_m = $depth is below the bottom of the grid"))
     total = length(times) * length(lons) * n
     lon, lat = zeros(total), zeros(total)

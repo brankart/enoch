@@ -29,6 +29,8 @@ const SEED_SCHEMA = ParameterSchema(
                           description = "mesh_mask of the model grid (required by gaussian: resampling on land)"),
             ParameterSpec("grid_type", String, "regular_lonlat"; allowed = GRID_TYPES,
                           description = "type of model grid"),
+            ParameterSpec("vertical_file", String, "";
+                          description = "croco only: file with the s-coordinate parameters (e.g. an output file)"),
             ParameterSpec("rng_seed", Int, 1; bounds = (0, typemax(Int)),
                           description = "seed of the random number generator (Xoshiro)"),
             ParameterSpec("overwrite", Bool, false; description = "overwrite an existing file"),
@@ -54,7 +56,8 @@ particle file.
 function run_seeding(params; verbose = true)
     s = params["seeding"]
     rng = Random.Xoshiro(s["rng_seed"])
-    grid = isempty(s["grid_file"]) ? nothing : read_grid(s["grid_file"]; grid_type = s["grid_type"])
+    grid = isempty(s["grid_file"]) ? nothing :
+           read_grid(s["grid_file"]; grid_type = s["grid_type"], vertical_file = s["vertical_file"])
     particles = seed_particles(s["method"], params, rng; grid)
     all(d -> d >= 0, particles.depth) || throw(ArgumentError("seeded depths must be ≥ 0"))
     path = replace(s["output_file"], "{label}" => s["label"])

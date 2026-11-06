@@ -14,16 +14,22 @@
 # vertical interpolation (fixed z-levels; see docs/src/numerics.md).
 
 const GRID_TOLERANCE_DEG = 1e-6
-const GRID_TYPES = ("regular_lonlat", "curvilinear")
+const GRID_TYPES = ("regular_lonlat", "curvilinear", "croco")
 
 """
-    read_grid(path; grid_type = "regular_lonlat", earth_radius_m = DEFAULT_EARTH_RADIUS_M)
+    read_grid(path; grid_type = "regular_lonlat", earth_radius_m = DEFAULT_EARTH_RADIUS_M,
+              vertical_file = "")
+
+`vertical_file`: CROCO output file holding the s-coordinate parameters
+(grid_type "croco" only).
 """
-function read_grid(path; grid_type = "regular_lonlat", earth_radius_m = DEFAULT_EARTH_RADIUS_M)
+function read_grid(path; grid_type = "regular_lonlat", earth_radius_m = DEFAULT_EARTH_RADIUS_M,
+                   vertical_file = "")
     grid_type in GRID_TYPES ||
         throw(ArgumentError("unsupported grid type '$grid_type' (available: $(join(GRID_TYPES, ", ")))"))
     isfile(path) || throw(ArgumentError("grid file not found: $path"))
     grid_type == "curvilinear" && return read_curvilinear_grid(path; earth_radius_m)
+    grid_type == "croco" && return read_croco_grid(path, vertical_file; earth_radius_m)
     NCDataset(path) do ds
         for name in ("glamt", "gphit", "glamu", "gphiv", "gdept_1d", "gdepw_1d", "e3t_1d", "tmask")
             haskey(ds, name) || throw(ArgumentError("$path: variable '$name' not found"))
@@ -76,4 +82,38 @@ function read_curvilinear_grid(path; earth_radius_m = DEFAULT_EARTH_RADIUS_M)
                                   depth_bottom_m = depth_w[end] + e3t_1d[end], tmask,
                                   column_bottom_m = column_bottom, earth_radius_m)
     end
+end
+
+"""
+    read_croco_grid(grid_file, vertical_file; earth_radius_m)
+
+CROCO grid: lon_rho, lat_rho, pm, pn, mask_rho, h from `grid_file`;
+s-coordinate (Vtransform, hc, s_rho, Cs_rho, s_w, Cs_w) from `vertical_file`
+(a CROCO history/average file; Vtransform and hc as variables or global
+attributes).
+"""
+function read_croco_grid(grid_file, vertical_file; earth_radius_m = DEFAULT_EARTH_RADIUS_M)
+    isempty(vertical_file) &&
+        throw(ArgumentError("grid type croco needs a file with the s-coordinate parameters (vertical_file)"))
+    isfile(vertical_file) || throw(ArgumentError("vertical coordinate file not found: $vertical_file"))
+    horizontal = NCDataset(grid_file) do ds
+        for name in ("lon_rho", "lat_rho", "pm", "pn", "mask_rho", "h")
+            haskey(ds, name) || throw(ArgumentError("$grid_file: variable '$name' not found"))
+        end
+        Dict(name => Float64.(ds[name].var[:, :]) for name in ("lon_rho", "lat_rho", "pm", "pn", "mask_rho", "h"))
+    end
+    vertical = NCDataset(vertical_file) do ds
+        scalar(name) = haskey(ds, name) ? Float64(ds[name].var[]) :
+                       haskey(ds.attrib, name) ? Float64(only(ds.attrib[name])) :
+                       throw(ArgumentError("$vertical_file: '$name' not found"))
+        for name in ("s_rho", "Cs_rho", "s_w", "Cs_w")
+            haskey(ds, name) || throw(ArgumentError("$vertical_file: variable '$name' not found"))
+        end
+        (vtransform = round(Int, scalar("Vtransform")), hc = scalar("hc"),
+         s_r = Float64.(ds["s_rho"].var[:]), cs_r = Float64.(ds["Cs_rho"].var[:]),
+         s_w = Float64.(ds["s_w"].var[:]), cs_w = Float64.(ds["Cs_w"].var[:]))
+    end
+    return CrocoGrid(; lon_rho = horizontal["lon_rho"], lat_rho = horizontal["lat_rho"],
+                       pm = horizontal["pm"], pn = horizontal["pn"], mask_rho = horizontal["mask_rho"],
+                       h = horizontal["h"], vertical..., earth_radius_m)
 end

@@ -28,6 +28,8 @@ function advect!(particles::Particles, velocity, grid::CGrid;
     timestep_s > 0 || throw(ArgumentError("timestep_s must be positive"))
     grid isa CurvilinearCGrid && !(velocity isa GriddedVelocity) &&
         throw(ArgumentError("curvilinear grids need a GriddedVelocity (analytic velocities are lon-lat)"))
+    grid isa CrocoGrid && !(velocity isa CrocoVelocity) &&
+        throw(ArgumentError("CROCO grids need a CrocoVelocity"))
     duration_s >= 0 || throw(ArgumentError("duration_s must be ≥ 0"))
     timestepper in TIMESTEPPERS ||
         throw(ArgumentError("unknown time stepper '$timestepper' (available: $TIMESTEPPERS)"))

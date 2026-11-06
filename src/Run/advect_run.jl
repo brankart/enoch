@@ -26,11 +26,17 @@ const ADVECT_SCHEMA = ParameterSchema(
             ParameterSpec("u_files", String, REQUIRED;
                           description = "u files: path pattern with optional {member} and '*' in the file name"),
             ParameterSpec("v_files", String, REQUIRED; description = "v files (same rules)"),
-            ParameterSpec("w_files", String, REQUIRED; description = "w files (same rules)"),
+            ParameterSpec("w_files", String, REQUIRED;
+                          description = "w files (same rules); croco: files holding omega and zeta"),
             ParameterSpec("u_var", String, "uo"; description = "name of the eastward velocity variable"),
             ParameterSpec("v_var", String, "vo"; description = "name of the northward velocity variable"),
-            ParameterSpec("w_var", String, "wo"; description = "name of the upward velocity variable"),
+            ParameterSpec("w_var", String, "wo";
+                          description = "name of the upward velocity variable (croco: omega, velocity through s-surfaces)"),
             ParameterSpec("time_var", String, "time_counter"; description = "name of the time variable"),
+            ParameterSpec("zeta_var", String, "zeta";
+                          description = "croco only: free-surface variable (in the w_files)"),
+            ParameterSpec("vertical_file", String, "";
+                          description = "croco only: file with the s-coordinate parameters (default: first w file of the first member)"),
             ParameterSpec("load", String, "all"; allowed = ["all", "progressive"],
                           description = "read all velocity records at start, or progressively in time"),
         ],
@@ -93,6 +99,37 @@ member_files(pattern, member, digits) =
 
 Velocity of one ensemble member, with the time window sized for the time step.
 """
+function member_velocity(params, grid::CrocoGrid, member)
+    inp, digits = params["input"], params["ensemble"]["member_digits"]
+    files(key) = member_files(inp[key], member, digits)
+    sources = [NetCDFRecords(files("u_files"), inp["u_var"]; time_var = inp["time_var"]),
+               NetCDFRecords(files("v_files"), inp["v_var"]; time_var = inp["time_var"]),
+               NetCDFRecords(files("w_files"), inp["w_var"]; time_var = inp["time_var"]),
+               NetCDFRecords(files("w_files"), inp["zeta_var"]; time_var = inp["time_var"])]
+    origins = unique(s.time_origin for s in sources)
+    length(origins) == 1 ||
+        throw(ArgumentError("velocity files of member $member have different time origins: $origins"))
+    all(record_times(s) == record_times(sources[1]) for s in sources) ||
+        throw(ArgumentError("velocity files of member $member have different time records"))
+    times = record_times(sources[1])
+    inp["load"] == "all" && (sources = map(load_all_records, sources))
+    nslots = required_slots(times, params["advection"]["timestep_s"])
+    velocity = CrocoVelocity(grid, sources...; nslots, interpolation = params["advection"]["interpolation"])
+    return velocity, origins[1]
+end
+
+"""Grid of an `advect` run (CROCO: s-coordinate parameters from `vertical_file`)."""
+function run_grid(params)
+    inp = params["input"]
+    vertical_file = inp["vertical_file"]
+    if inp["grid_type"] == "croco" && isempty(vertical_file)
+        m = first(params["ensemble"]["members"])
+        vertical_file = first(member_files(inp["w_files"], m, params["ensemble"]["member_digits"]))
+    end
+    return read_grid(inp["grid_file"]; grid_type = inp["grid_type"],
+                     earth_radius_m = inp["earth_radius_m"], vertical_file)
+end
+
 function member_velocity(params, grid, member)
     inp, digits = params["input"], params["ensemble"]["member_digits"]
     sources = map((("u_files", "u_var"), ("v_files", "v_var"), ("w_files", "w_var"))) do (f, v)
@@ -174,8 +211,7 @@ function run_advection(params; members = nothing, part = 1, nparts = 1, verbose 
             throw(ArgumentError("member $m is not in [ensemble] members"))
     end
     every, nobs = output_every(params)
-    grid = read_grid(inp["grid_file"]; grid_type = inp["grid_type"],
-                     earth_radius_m = inp["earth_radius_m"])
+    grid = run_grid(params)
     bc = boundary_conditions(params["boundaries"])
     if params["diffusion"]["kv_m2_s"] > 0 && params["boundaries"]["surface"] == "clamp"
         @warn "vertical diffusion with surface = \"clamp\": particles accumulate at the surface " *

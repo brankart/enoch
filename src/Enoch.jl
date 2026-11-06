@@ -14,7 +14,7 @@ const ENOCH_VERSION = pkgversion(@__MODULE__)
 
 export read_parameters, validate_parameters, describe_parameters, section_kwargs,
        ParameterError, ParameterSpec, ParameterSchema, REQUIRED, register_schema!,
-       RegularLonLatCGrid, CurvilinearCGrid,
+       RegularLonLatCGrid, CurvilinearCGrid, CrocoGrid,
        AxisymmetricVortex, SolidBodyRotation, GaussianVortex,
        velocity, speed, rotation_period, analytic_position,
        generate_vortex,
@@ -35,9 +35,10 @@ include("Geometry/spherical.jl")
 include("Grids/regular_lonlat_cgrid.jl")
 include("Grids/curvilinear_cgrid.jl")
 include("Grids/rotated_lonlat.jl")
+include("Grids/croco_grid.jl")
 
 """Grid types supported by the advection."""
-const CGrid = Union{RegularLonLatCGrid, CurvilinearCGrid}
+const CGrid = Union{RegularLonLatCGrid, CurvilinearCGrid, CrocoGrid}
 
 include("Particles/particles.jl")
 
@@ -45,6 +46,7 @@ include("Fields/record_sources.jl")
 include("Fields/field_window.jl")
 include("Fields/velocity_fields.jl")
 include("Fields/tracer_sampler.jl")
+include("Fields/croco_velocity.jl")
 
 include("Interpolation/index_search.jl")
 include("Interpolation/linear.jl")
@@ -53,6 +55,7 @@ include("Interpolation/masked.jl")
 include("Advection/coordinates.jl")
 include("Advection/timesteppers.jl")
 include("Advection/boundaries.jl")
+include("Advection/croco_boundaries.jl")
 include("Advection/random_numbers.jl")
 include("Advection/diffusion.jl")
 include("Advection/advect.jl")
