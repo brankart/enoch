@@ -2,15 +2,23 @@
 # (not in intermediate Runge-Kutta stages, which may extrapolate).
 #
 # Options (user parameters, [boundaries] section):
-#   surface:        "clamp"   depth < 0 is set to 0                  (default)
+#   surface:        "auto"    "reflect" if vertical diffusion is used (Kv > 0),
+#                             "clamp" otherwise                       (default)
+#                   "clamp"   depth < 0 is set to 0
 #                   "reflect" depth < 0 is replaced by -depth
 #                   Particles are never lost at the surface.
 #   coast:          "lost"    particle in a land T cell whose surface cell
 #                             is also land (land column)
-#   bottom:         "lost"    particle below the bottom face, or in a land T
-#                             cell of a column that is ocean at the surface
-#                             (this includes lateral contact with a
-#                             bathymetry step)
+#   bottom:         "lost"    particle below the bottom of its water column, or
+#                             in a land T cell of a column that is ocean at
+#                             the surface (this includes lateral contact with
+#                             a bathymetry step)                    (default)
+#                   "reflect" depth z ≥ H (bottom of the water column at the
+#                             particle position) is replaced by
+#                             clamp(2H − z, 0, H⁻). When a particle moves
+#                             laterally into a shallower column, this lifts
+#                             it into that column (approximation: the
+#                             particle follows the topography).
 #   open_boundary:  "lost"    particle outside the grid (or at a non-finite
 #                             position), or in an ocean T
 #                             cell of the outermost row (i = 1, nx or
@@ -21,7 +29,8 @@
 # land cell narrower than one step's displacement unnoticed (choose dt such
 # that |u| dt is smaller than the grid spacing).
 
-const SURFACE_OPTIONS = ("clamp", "reflect")
+const SURFACE_OPTIONS = ("auto", "clamp", "reflect")
+const BOTTOM_OPTIONS = ("lost", "reflect")
 const LOSS_OPTIONS = ("lost",)
 
 struct BoundaryConditions
@@ -32,35 +41,72 @@ struct BoundaryConditions
 end
 
 """
-    BoundaryConditions(; surface = "clamp", coast = "lost", bottom = "lost",
+    BoundaryConditions(; surface = "auto", coast = "lost", bottom = "lost",
                          open_boundary = "lost")
 """
-function BoundaryConditions(; surface = "clamp", coast = "lost", bottom = "lost",
+function BoundaryConditions(; surface = "auto", coast = "lost", bottom = "lost",
                               open_boundary = "lost")
     surface in SURFACE_OPTIONS ||
         throw(ArgumentError("surface boundary must be one of $SURFACE_OPTIONS"))
-    for (name, value) in (("coast", coast), ("bottom", bottom), ("open_boundary", open_boundary))
+    bottom in BOTTOM_OPTIONS ||
+        throw(ArgumentError("bottom boundary must be one of $BOTTOM_OPTIONS"))
+    for (name, value) in (("coast", coast), ("open_boundary", open_boundary))
         value in LOSS_OPTIONS || throw(ArgumentError("$name boundary must be one of $LOSS_OPTIONS"))
     end
     return BoundaryConditions(Symbol(surface), Symbol(coast), Symbol(bottom), Symbol(open_boundary))
 end
 
+"""
+    resolve_surface(bc, vertical_diffusion::Bool) -> BoundaryConditions
+
+Replace surface = "auto" by "reflect" (vertical diffusion) or "clamp".
+"""
+function resolve_surface(bc::BoundaryConditions, vertical_diffusion::Bool)
+    bc.surface === :auto || return bc
+    return BoundaryConditions(vertical_diffusion ? :reflect : :clamp, bc.coast, bc.bottom,
+                              bc.open_boundary)
+end
+
 @inline apply_surface(bc::BoundaryConditions, depth) =
-    depth >= 0 ? depth : (bc.surface === :clamp ? 0.0 : -depth)
+    depth >= 0 ? depth : (bc.surface === :reflect ? -depth : 0.0)
+
+"""
+    apply_bottom(bc, grid, x, y, depth) -> depth
+
+Reflection at the bottom of the water column (bottom = "reflect"); no
+change otherwise, or when the particle is outside the grid or in a land
+column (it is then classified as lost).
+"""
+@inline function apply_bottom(bc::BoundaryConditions, g, x, y, depth)
+    bc.bottom === :reflect || return depth
+    (isfinite(x) && isfinite(y) && isfinite(depth)) || return depth
+    i, j, _ = tcell_index(g, x, y, 0.0)
+    (1 <= i <= g.nx && 1 <= j <= g.ny) || return depth
+    @inbounds g.tmask[i, j, 1] == 0 && return depth
+    H = column_bottom(g, i, j)
+    depth < H && return depth
+    return clamp(2H - depth, 0.0, prevfloat(H))
+end
 
 """
     classify_position(grid, lon, lat, depth) -> status
 
 `ACTIVE`, `LOST_COAST`, `LOST_BOTTOM` or `LOST_OPEN_BOUNDARY` (see top of file).
 """
-@inline function classify_position(g::RegularLonLatCGrid, lon, lat, depth)
-    isfinite(lon) && isfinite(lat) && isfinite(depth) || return LOST_OPEN_BOUNDARY
-    i, j, k = tcell_index(g, lon, lat, depth)
+@inline classify_position(g, lon, lat, depth) =
+    classify_state(g, grid_state(g, lon, lat)..., depth)
+
+"""
+    classify_state(grid, x, y, depth) -> status
+
+Same as `classify_position` with grid state coordinates x, y.
+"""
+@inline function classify_state(g, x, y, depth)
+    isfinite(x) && isfinite(y) && isfinite(depth) || return LOST_OPEN_BOUNDARY
+    i, j, k = tcell_index(g, x, y, depth)
     (1 <= i <= g.nx && 1 <= j <= g.ny) || return LOST_OPEN_BOUNDARY
-    k > g.nz && return LOST_BOTTOM
-    @inbounds if g.tmask[i, j, k] == 0
-        return g.tmask[i, j, 1] == 0 ? LOST_COAST : LOST_BOTTOM
-    end
+    @inbounds g.tmask[i, j, 1] == 0 && return LOST_COAST
+    below_bottom(g, i, j, k, depth) && return LOST_BOTTOM
     (i == 1 || i == g.nx || j == 1 || j == g.ny) && return LOST_OPEN_BOUNDARY
     return ACTIVE
 end

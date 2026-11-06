@@ -151,3 +151,38 @@ function point_mask(g::RegularLonLatCGrid, point::Symbol)
     end
     return m
 end
+
+# Interface used by the advection (see also src/Grids/curvilinear_cgrid.jl).
+# The state coordinates of a regular lon-lat grid are longitude and latitude.
+
+"""Grid state coordinates (x, y) of a position (lon, lat)."""
+@inline grid_state(g::RegularLonLatCGrid, lon, lat) = (Float64(lon), Float64(lat))
+
+"""Longitude and latitude of grid state coordinates (x, y)."""
+@inline grid_lonlat(g::RegularLonLatCGrid, x, y) = (x, y)
+
+"""
+    horizontal_step(grid, x, y, dE, dN) -> (x, y)
+
+Move by dE metres eastward (along i) and dN metres northward (along j).
+"""
+@inline horizontal_step(g::RegularLonLatCGrid, x, y, dE, dN) =
+    (x + rad2deg(dE / (g.earth_radius_m * cosd(y))), y + rad2deg(dN / g.earth_radius_m))
+
+"""
+    column_bottom(grid, i, j) -> depth [m]
+
+Bottom of the water column (i, j): bottom face of its deepest ocean cell
+(0 for a land column). Assumes ocean cells contiguous from the surface.
+"""
+function column_bottom(g::RegularLonLatCGrid, i, j)
+    k = 0
+    @inbounds while k < g.nz && g.tmask[i, j, k + 1] == 1
+        k += 1
+    end
+    return k == 0 ? 0.0 : k == g.nz ? g.depth_bottom_m : g.depth_w_m[k + 1]
+end
+
+"""Whether depth (in cell k of column i, j) is below the ocean (full cells)."""
+@inline below_bottom(g::RegularLonLatCGrid, i, j, k, depth) =
+    k > g.nz || @inbounds(g.tmask[i, j, k] == 0)

@@ -2,6 +2,10 @@
 # the layout suited to threaded loops and, later, GPU kernels.
 #
 # Positions: longitude, latitude [deg], depth [m, positive downward].
+# x, y: horizontal coordinates in which the grid advects particles (its
+# "state"): longitude/latitude on regular lon-lat grids, fractional grid
+# indices on curvilinear grids (see grid_state). Set at release; lon, lat are
+# updated from x, y after every step.
 # Times: seconds since the time origin of the velocity fields.
 
 # Particle status codes (Int8).
@@ -22,6 +26,8 @@ struct Particles
     lon :: Vector{Float64}           # [deg]
     lat :: Vector{Float64}           # [deg]
     depth :: Vector{Float64}         # [m], positive downward
+    x :: Vector{Float64}             # grid state coordinates (NaN before release)
+    y :: Vector{Float64}
     release_time :: Vector{Float64}  # [s]
     status :: Vector{Int8}
     time_lost :: Vector{Float64}     # [s], NaN while not lost
@@ -44,7 +50,8 @@ function Particles(lon, lat, depth; release_time = 0.0, id = 1:length(lon))
         throw(ArgumentError("particle positions and release times must be finite"))
     all(d -> d >= 0, depth) || throw(ArgumentError("depths must be ≥ 0 (positive downward)"))
     return Particles(collect(Int, id), collect(Float64, lon), collect(Float64, lat),
-                     collect(Float64, depth), release, fill(NOT_RELEASED, n), fill(NaN, n))
+                     collect(Float64, depth), fill(NaN, n), fill(NaN, n), release,
+                     fill(NOT_RELEASED, n), fill(NaN, n))
 end
 
 Base.length(p::Particles) = length(p.id)

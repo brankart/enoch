@@ -14,8 +14,10 @@
 #   ΔE = √(2 Kh |Δt|) ξ₁ (east),  ΔN = √(2 Kh |Δt|) ξ₂ (north),
 #   Δz = √(2 Kv |Δt|) ξ₃ + ∂Kv/∂z |Δt|,           ξᵢ ~ N(0, 1),
 # are added, with Kh, Kv evaluated at the position after the deterministic
-# step. ΔE, ΔN are converted to degrees at that latitude:
-#   Δλ = (180/π) ΔE / (R cos φ),  Δφ = (180/π) ΔN / R.
+# step. ΔE, ΔN (along the grid directions i, j) are converted to the grid
+# state coordinates (horizontal_step): on a lon-lat grid
+#   Δλ = (180/π) ΔE / (R cos φ),  Δφ = (180/π) ΔN / R;
+# on a curvilinear grid Δi = ΔE / e1t, Δj = ΔN / e2t (orthogonal grid).
 # For constant K the increments are exact in distribution; the splitting
 # error with the advection is O(Δt). Backward in time, the same random walk
 # is used (|Δt|): for constant K the backward diffusion has the same law.
@@ -58,21 +60,20 @@ uses_vertical_diffusion(rw::RandomWalk{ConstantDiffusivity}) = rw.diffusivity.kv
 uses_vertical_diffusion(::Nothing) = false
 
 """
-    diffuse(rw, x, id, step, t, dt, R) -> x
+    diffuse(rw, grid, x, id, step, t, dt) -> x
 
-Random increment of position x = (lon, lat, depth) of particle `id` at time
+Random increment of the state x = (x, y, depth) of particle `id` at time
 step `step` (index of the step ending at time t).
 """
-@inline diffuse(::Nothing, x, id, step, t, dt, R) = x
+@inline diffuse(::Nothing, grid, x, id, step, t, dt) = x
 
-@inline function diffuse(rw::RandomWalk, x, id, step, t, dt, R)
+@inline function diffuse(rw::RandomWalk, grid, x, id, step, t, dt)
     kh, kv, dkv = diffusivity_at(rw.diffusivity, x[1], x[2], x[3], t)
     h = abs(dt)
     ξ1, ξ2 = normal_pair(rw.key, id, step, 0)
     ξ3, _ = normal_pair(rw.key, id, step, 1)
     sh = sqrt(2 * kh * h)
-    dlon = rad2deg(sh * ξ1 / (R * cosd(x[2])))
-    dlat = rad2deg(sh * ξ2 / R)
+    xn, yn = horizontal_step(grid, x[1], x[2], sh * ξ1, sh * ξ2)
     dz = sqrt(2 * kv * h) * ξ3 + dkv * h
-    return (x[1] + dlon, x[2] + dlat, x[3] + dz)
+    return (xn, yn, x[3] + dz)
 end

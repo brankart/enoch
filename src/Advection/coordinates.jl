@@ -18,3 +18,11 @@
     ddepth = three_d ? -w : 0.0
     return (dlon, dlat, ddepth)
 end
+
+"""
+    state_tendency(grid, velocity, three_d, x, y, depth, t) -> (dx/dt, dy/dt, dz/dt)
+
+Time derivative of the grid state coordinates.
+"""
+@inline state_tendency(g::RegularLonLatCGrid, velocity, three_d::Bool, x, y, depth, t) =
+    lonlat_tendency(velocity, g.earth_radius_m, three_d, x, y, depth, t)

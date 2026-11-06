@@ -58,8 +58,52 @@ using Statistics: mean, var, cor
         # Clamping instead accumulates particles exactly at the surface.
         q = Particles(fill(0.0, n), fill(45.0, n), fill(z0, n))
         advect!(q, still, g; timestep_s = 600.0, duration_s = T,
+                boundaries = BoundaryConditions(; surface = "clamp"),
                 diffusion = RandomWalk(; kv_m2_s = kv, seed = 4))
+        # Default surface = "auto": reflect with Kv > 0 (identical to explicit reflect).
+        r = Particles(fill(0.0, n), fill(45.0, n), fill(z0, n))
+        advect!(r, still, g; timestep_s = 600.0, duration_s = T,
+                diffusion = RandomWalk(; kv_m2_s = kv, seed = 4))
+        @test r.depth == p.depth
         @test count(q.depth .== 0) > 0.01n && count(p.depth .== 0) == 0
+    end
+
+    @testset "reflecting bottom" begin
+        # Shallow column, H = 100 m, both boundaries reflecting: an initially
+        # uniform distribution stays uniform (well-mixed condition).
+        sg = RegularLonLatCGrid(; lon_min_deg = -10.0, lon_max_deg = 10.0, lat_min_deg = 35.0,
+                                  lat_max_deg = 55.0, dlon_deg = 0.5, dlat_deg = 0.5, nz = 4,
+                                  depth_max_m = 100.0, land_border = false)
+        H, kv, T = 100.0, 1e-2, 99000.0
+        z0 = collect(range(0.0, H; length = n + 2))[2:end-1]
+        p = Particles(fill(0.0, n), fill(45.0, n), z0)
+        bc = BoundaryConditions(; bottom = "reflect")
+        advect!(p, still, sg; timestep_s = 600.0, duration_s = T, boundaries = bc,
+                diffusion = RandomWalk(; kv_m2_s = kv, seed = 6))
+        @test all(p.status .== ACTIVE) && all(0 .<= p.depth .< H)
+        @test mean(p.depth) ≈ H / 2 rtol = 0.01
+        @test var(p.depth) ≈ H^2 / 12 rtol = 0.03
+        # Near the bottom: E[(H − z)²] = (H − z0)² + 2 Kv T for the reflected walk.
+        q = Particles(fill(0.0, n), fill(45.0, n), fill(90.0, n))
+        advect!(q, still, sg; timestep_s = 600.0, duration_s = 9600.0, boundaries = bc,
+                diffusion = RandomWalk(; kv_m2_s = 1e-3, seed = 7))
+        @test mean((H .- q.depth) .^ 2) ≈ 10.0^2 + 2e-3 * 9600 rtol = 0.03
+    end
+
+    @testset "bottom reflect at a bathymetry step" begin
+        sg = RegularLonLatCGrid(; lon_min_deg = 0.0, lon_max_deg = 2.0, lat_min_deg = -1.0,
+                                  lat_max_deg = 1.0, dlon_deg = 0.1, dlat_deg = 0.1, nz = 3,
+                                  depth_max_m = 300.0)
+        sg.tmask[15:end, :, 2:end] .= 0                     # 100 m deep east of 1.35°E
+        east = AnalyticVelocity((λ, φ, z, t) -> (1.0, 0.0, 0.0))
+        p = Particles([1.0, 1.0], [0.0, 0.0], [150.0, 150.0])
+        advect!(p, east, sg; timestep_s = 600.0, duration_s = 600.0 * 100,
+                boundaries = BoundaryConditions(; bottom = "reflect"))
+        @test p.status[1] == ACTIVE && p.depth[1] < 100.0        # lifted into the shallow column
+        q = Particles([1.0], [0.0], [150.0])
+        advect!(q, east, sg; timestep_s = 600.0, duration_s = 600.0 * 100)
+        @test q.status[1] == LOST_BOTTOM                          # default: lost
+        @test_throws ArgumentError BoundaryConditions(; bottom = "stick")
     end
 
     @testset "particles touching the bottom are lost" begin

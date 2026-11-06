@@ -44,7 +44,7 @@ function sample!(s::TracerSampler, p::Particles, t)
         length(values) == length(p) || resize!(values, length(p))
         Threads.@threads for i in eachindex(p.id)
             @inbounds values[i] = is_written(p, i, t) ?
-                interpolate_tracer(window, s.grid, p.lon[i], p.lat[i], p.depth[i], t) : NaN
+                interpolate_tracer(window, s.grid, p.x[i], p.y[i], p.depth[i], t) : NaN
         end
     end
     return s.values

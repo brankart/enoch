@@ -46,6 +46,7 @@ function advect!(particles::Particles, velocity, grid::RegularLonLatCGrid;
                             "not covered by the velocity records"))
     check_release_times(particles, t_start, dt, nsteps)
 
+    boundaries = resolve_surface(boundaries, uses_vertical_diffusion(diffusion))
     stepper = Val(Symbol(timestepper))
     three_d = mode == "3d"
     release!(particles, grid, t_start, dt)
@@ -86,7 +87,8 @@ function release!(p::Particles, grid, t, dt)
         p.status[i] == NOT_RELEASED || continue
         reached = dt > 0 ? p.release_time[i] <= t + tol : p.release_time[i] >= t - tol
         reached || continue
-        status = classify_position(grid, p.lon[i], p.lat[i], p.depth[i])
+        p.x[i], p.y[i] = grid_state(grid, p.lon[i], p.lat[i])
+        status = classify_state(grid, p.x[i], p.y[i], p.depth[i])
         p.status[i] = status
         status == ACTIVE || (p.time_lost[i] = t)
     end
@@ -96,15 +98,15 @@ end
 # `t_next` (= t + dt computed from the clock) is the recorded loss time.
 function step_particles!(stepper, p::Particles, velocity, grid, bc, diffusion, three_d,
                          step, t, dt, t_next)
-    R = grid.earth_radius_m
-    f(x, τ) = lonlat_tendency(velocity, R, three_d, x[1], x[2], x[3], τ)
+    f(x, τ) = state_tendency(grid, velocity, three_d, x[1], x[2], x[3], τ)
     Threads.@threads for i in eachindex(p.id)
         @inbounds if p.status[i] == ACTIVE
-            x = advance(stepper, f, (p.lon[i], p.lat[i], p.depth[i]), t, dt)
-            x = diffuse(diffusion, x, p.id[i], step, t_next, dt, R)
-            depth = apply_surface(bc, x[3])
-            status = classify_position(grid, x[1], x[2], depth)
-            p.lon[i], p.lat[i], p.depth[i] = x[1], x[2], depth
+            x = advance(stepper, f, (p.x[i], p.y[i], p.depth[i]), t, dt)
+            x = diffuse(diffusion, grid, x, p.id[i], step, t_next, dt)
+            depth = apply_bottom(bc, grid, x[1], x[2], apply_surface(bc, x[3]))
+            status = classify_state(grid, x[1], x[2], depth)
+            p.x[i], p.y[i], p.depth[i] = x[1], x[2], depth
+            p.lon[i], p.lat[i] = grid_lonlat(grid, x[1], x[2])
             if status != ACTIVE
                 p.status[i] = status
                 p.time_lost[i] = t_next

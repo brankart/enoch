@@ -102,9 +102,13 @@ particle id, step, component) only (SplitMix64 finaliser, Steele et al.
 particle order. Members get independent noise unless
 `same_noise_for_all_members = true`.
 
-With Kv > 0 use `surface = "reflect"`: reflection keeps a well-mixed
-distribution, clamping accumulates particles at z = 0 (a warning is issued).
-Particles reaching the bottom by diffusion are lost (boundary rule).
+With Kv > 0 the surface is reflecting by default (`surface = "auto"`):
+reflection keeps a well-mixed distribution, clamping accumulates particles
+at z = 0 (a warning is issued if `clamp` is chosen explicitly). Particles
+reaching the bottom by diffusion are lost unless `bottom = "reflect"`.
+Measured with both boundaries reflecting (H = 100 m, Kv = 10⁻² m² s⁻¹,
+27.5 h, 20 000 particles initially uniform): the distribution stays uniform
+(mean within 1 % of H/2, variance within 3 % of H²/12).
 
 Measured (`test/test_diffusion.jl`, 20 000 particles, no flow):
 var(ΔE)/(2 Kh T) = 1.002, var(ΔN)/(2 Kh T) = 0.999 (Kh = 100 m² s⁻¹, T = 1 day);
@@ -115,9 +119,9 @@ Gaussian walk); with clamping 3.3 % of the particles sit exactly at z = 0.
 
 | Boundary | Option | Behaviour |
 |---|---|---|
-| surface | `clamp` (default) / `reflect` | z < 0 replaced by 0 / by −z; never lost (use `reflect` with vertical diffusion) |
-| coast | `lost` | particle in a land T cell of a land column (land at surface) |
-| bottom | `lost` | below the bottom face, or in a land T cell of a column that is ocean at the surface (includes lateral contact with a bathymetry step) |
+| surface | `auto` (default) / `clamp` / `reflect` | z < 0 replaced by 0 (clamp) or −z (reflect); `auto` = reflect if Kv > 0, clamp otherwise; never lost |
+| coast | `lost` | particle in a land column (land at the surface) |
+| bottom | `lost` (default) / `reflect` | lost: below the bottom H of its water column, or in a land T cell of a column that is ocean at the surface (includes lateral contact with a bathymetry step); reflect: z ≥ H replaced by clamp(2H − z, 0, H⁻), which also lifts a particle entering a shallower column |
 | open boundary | `lost` | outside the grid, non-finite position, or in an ocean T cell of the outermost row (where stencils end) |
 
 A lost particle keeps its detected position and the time of detection (end
