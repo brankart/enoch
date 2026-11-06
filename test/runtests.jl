@@ -8,4 +8,5 @@ using Enoch
     include("test_vortex.jl")
     include("test_vortex_files.jl")
     include("test_particles_fields.jl")
+    include("test_interpolation.jl")
 end

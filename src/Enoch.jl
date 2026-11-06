@@ -19,7 +19,8 @@ export read_parameters, validate_parameters, describe_parameters, section_kwargs
        generate_vortex,
        Particles, status_counts, NOT_RELEASED, ACTIVE, LOST_COAST, LOST_BOTTOM,
        LOST_OPEN_BOUNDARY,
-       ArrayRecords, ConstantRecords, FieldWindow, GriddedVelocity, AnalyticVelocity
+       ArrayRecords, ConstantRecords, FieldWindow, GriddedVelocity, AnalyticVelocity,
+       velocity_at
 
 include("Utils/constants.jl")
 
@@ -35,6 +36,9 @@ include("Particles/particles.jl")
 include("Fields/record_sources.jl")
 include("Fields/field_window.jl")
 include("Fields/velocity_fields.jl")
+
+include("Interpolation/index_search.jl")
+include("Interpolation/linear.jl")
 
 include("IO/nemo_writer.jl")
 

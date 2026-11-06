@@ -8,29 +8,32 @@
 # (velocity_at for gridded fields is in src/Interpolation/).
 
 """
-    GriddedVelocity(grid, u_source, v_source, w_source; nslots = 3)
+    GriddedVelocity(grid, u_source, v_source, w_source; nslots = 3,
+                    interpolation = "linear")
 
 Velocity given on the C-grid `grid`: u at U points, v at V points, both on T
 levels; w at W levels (top faces of cells), with w = 0 assumed at the bottom
-face of the last level (`grid.depth_bottom_m`).
+face of the last level (`grid.depth_bottom_m`). `interpolation` names the
+spatial interpolation scheme (see `interpolation_scheme`).
 """
-struct GriddedVelocity{G, U, V, W}
+struct GriddedVelocity{G, U, V, W, I}
     grid :: G
     u :: U
     v :: V
     w :: W
+    scheme :: I
 end
 
 function GriddedVelocity(grid::RegularLonLatCGrid, u_source::AbstractRecordSource,
                          v_source::AbstractRecordSource, w_source::AbstractRecordSource;
-                         nslots = 3)
+                         nslots = 3, interpolation = "linear")
     expected = (grid.nx, grid.ny, grid.nz)
     for (name, s) in (("u", u_source), ("v", v_source), ("w", w_source))
         record_size(s) == expected ||
             throw(DimensionMismatch("$name records have size $(record_size(s)), grid is $expected"))
     end
     return GriddedVelocity(grid, FieldWindow(u_source; nslots), FieldWindow(v_source; nslots),
-                           FieldWindow(w_source; nslots))
+                           FieldWindow(w_source; nslots), interpolation_scheme(interpolation))
 end
 
 function ensure_window!(vel::GriddedVelocity, ta, tb)
