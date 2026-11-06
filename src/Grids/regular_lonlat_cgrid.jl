@@ -134,7 +134,7 @@ layer_thicknesses(g::RegularLonLatCGrid) = diff([g.depth_w_m; g.depth_bottom_m])
 tmask(g::RegularLonLatCGrid) = g.tmask
 
 """Land-sea mask at points of type `point` (see definitions at top of file)."""
-function point_mask(g::RegularLonLatCGrid, point::Symbol)
+function point_mask(g, point::Symbol)
     t = tmask(g)
     point === :t && return copy(t)
     m = zeros(Int8, size(t))

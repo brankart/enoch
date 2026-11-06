@@ -51,3 +51,27 @@ record_size(s::ArrayRecords) = size(s.data)[1:3]
 record_size(s::ConstantRecords) = size(s.field)
 load_record!(dest, s::ArrayRecords, n) = copyto!(dest, view(s.data, :, :, :, n))
 load_record!(dest, s::ConstantRecords, n) = copyto!(dest, s.field)
+
+"""
+    ScaledRecords(source, factor)
+
+Records of `source` multiplied element-wise by `factor` (an array of size
+(nx, ny, nz), e.g. mask / scale factor), applied when a record is loaded.
+"""
+struct ScaledRecords{S <: AbstractRecordSource} <: AbstractRecordSource
+    source :: S
+    factor :: Array{Float64, 3}
+    function ScaledRecords(source::S, factor) where {S}
+        size(factor) == record_size(source) ||
+            throw(DimensionMismatch("factor size $(size(factor)) ≠ record size $(record_size(source))"))
+        return new{S}(source, Float64.(factor))
+    end
+end
+
+record_times(s::ScaledRecords) = record_times(s.source)
+record_size(s::ScaledRecords) = record_size(s.source)
+function load_record!(dest, s::ScaledRecords, n)
+    load_record!(dest, s.source, n)
+    dest .*= s.factor
+    return dest
+end

@@ -14,4 +14,5 @@ using Enoch
     include("test_advect_run.jl")
     include("test_diffusion.jl")
     include("test_tracers.jl")
+    include("test_curvilinear.jl")
 end

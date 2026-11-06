@@ -6,7 +6,8 @@
 # units are rejected. All files of a field (and all fields of a run) must
 # share the same origin string.
 # Field values: decoded with the CF attributes (scale_factor, add_offset);
-# missing values (_FillValue) are replaced by 0, as on land in NEMO output.
+# missing values (_FillValue) and non-finite values (NaN, found on land in
+# some NEMO/XIOS outputs) are replaced by 0, as on land in NEMO output.
 
 const TIME_UNIT_SECONDS = Dict("second" => 1.0, "seconds" => 1.0, "s" => 1.0, "sec" => 1.0,
                                "minute" => 60.0, "minutes" => 60.0, "min" => 60.0,
@@ -107,7 +108,7 @@ record_size(s::NetCDFRecords) = s.size3
 function load_record!(dest, s::NetCDFRecords, n)
     NCDataset(s.files[s.file_index[n]]) do ds
         values = ds[s.varname][:, :, :, s.local_index[n]]
-        dest .= coalesce.(values, 0.0)
+        dest .= nonfinite_to_zero.(values)
     end
     return dest
 end
@@ -125,3 +126,5 @@ function load_all_records(s::AbstractRecordSource)
     end
     return ArrayRecords(data, times)
 end
+
+@inline nonfinite_to_zero(x) = (x === missing || !isfinite(x)) ? 0.0 : Float64(x)

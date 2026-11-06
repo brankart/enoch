@@ -17,7 +17,7 @@ end
 """
     TracerSampler(grid, names, sources; nslots = 2, attributes)
 """
-function TracerSampler(grid::RegularLonLatCGrid, names, sources; nslots = 2,
+function TracerSampler(grid::CGrid, names, sources; nslots = 2,
                        attributes = [Dict{String, Any}() for _ in names])
     length(names) == length(sources) == length(attributes) ||
         throw(DimensionMismatch("one source and one attribute set per tracer"))

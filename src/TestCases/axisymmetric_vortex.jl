@@ -101,11 +101,19 @@ signed_angular_velocity(v::AxisymmetricVortex, lon_deg, lat_deg) =
     velocity(v, lon_deg, lat_deg) -> (u_east, v_north) [m s-1]
 """
 function velocity(v::AxisymmetricVortex, lon_deg, lat_deg)
-    p = lonlat_to_xyz(lon_deg, lat_deg)
-    ω = v.sense * angular_velocity(v.profile, angular_distance(v.center, p), v.earth_radius_m)
-    vel = scale3(ω * v.earth_radius_m, cross3(v.center, p))
+    vel = velocity_vector(v, lonlat_to_xyz(lon_deg, lat_deg))
     e_east, e_north = east_north_basis(lon_deg, lat_deg)
     return dot3(vel, e_east), dot3(vel, e_north)
+end
+
+"""
+    velocity_vector(v, p) -> Vec3 [m s-1]
+
+Velocity at the unit vector `p`, in geographic Cartesian components.
+"""
+function velocity_vector(v::AxisymmetricVortex, p)
+    ω = v.sense * angular_velocity(v.profile, angular_distance(v.center, p), v.earth_radius_m)
+    return scale3(ω * v.earth_radius_m, cross3(v.center, p))
 end
 
 """Speed V(α) [m s-1] at (`lon_deg`, `lat_deg`)."""

@@ -14,7 +14,7 @@ const ENOCH_VERSION = pkgversion(@__MODULE__)
 
 export read_parameters, validate_parameters, describe_parameters, section_kwargs,
        ParameterError, ParameterSpec, ParameterSchema, REQUIRED, register_schema!,
-       RegularLonLatCGrid,
+       RegularLonLatCGrid, CurvilinearCGrid,
        AxisymmetricVortex, SolidBodyRotation, GaussianVortex,
        velocity, speed, rotation_period, analytic_position,
        generate_vortex,
@@ -33,6 +33,11 @@ include("Parameters/read_parameters.jl")
 include("Geometry/spherical.jl")
 
 include("Grids/regular_lonlat_cgrid.jl")
+include("Grids/curvilinear_cgrid.jl")
+include("Grids/rotated_lonlat.jl")
+
+"""Grid types supported by the advection."""
+const CGrid = Union{RegularLonLatCGrid, CurvilinearCGrid}
 
 include("Particles/particles.jl")
 

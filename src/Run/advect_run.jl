@@ -19,7 +19,7 @@ const ADVECT_SCHEMA = ParameterSchema(
         "input" => [
             ParameterSpec("grid_file", String, REQUIRED;
                           description = "mesh_mask file of the model grid"),
-            ParameterSpec("grid_type", String, "regular_lonlat"; allowed = ["regular_lonlat"],
+            ParameterSpec("grid_type", String, "regular_lonlat"; allowed = GRID_TYPES,
                           description = "type of model grid"),
             ParameterSpec("earth_radius_m", Float64, DEFAULT_EARTH_RADIUS_M; units = "m",
                           bounds = (1, 1e8), description = "radius of the sphere (default: NEMO value)"),

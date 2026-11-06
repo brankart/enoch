@@ -47,7 +47,8 @@ function vortex_check_velocity(params, grid, vortex)
     nt, interval = params["time"]["nt"], params["time"]["dt_s"]
     times = [(n - 1) * interval for n in 1:nt]
     nslots = required_slots(times, params["advection"]["timestep_s"])
-    source(variable) = ConstantRecords(vortex_field(vortex, grid, variable), times)
+    _, rotation = vortex_geometry(params)
+    source(variable) = ConstantRecords(vortex_field(vortex, grid, variable, rotation), times)
     return GriddedVelocity(grid, source(:u), source(:v), source(:w); nslots,
                            interpolation = params["advection"]["interpolation"])
 end

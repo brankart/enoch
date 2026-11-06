@@ -28,7 +28,7 @@ end
 Masked trilinear interpolation (see top of file) of the T-point field held by
 `window` at (lon, lat, depth, t). The records for `t` must be loaded.
 """
-@inline function interpolate_tracer(window::FieldWindow, g::RegularLonLatCGrid, lon, lat, depth, t)
+@inline function interpolate_tracer(window::FieldWindow, g::CGrid, lon, lat, depth, t)
     i0, fx, j0, fy = horizontal_index(g, (0.0, 0.0), lon, lat)
     k0, fz = vertical_index(g.depth_t_m, depth)
     s0, s1, a = time_weights(window, t)

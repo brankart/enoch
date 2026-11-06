@@ -31,7 +31,7 @@ end
 
 Write the grid description of `grid` in a NEMO-like `mesh_mask` file.
 """
-function write_nemo_mesh_mask(path, g::RegularLonLatCGrid; attributes = Dict{String, Any}(),
+function write_nemo_mesh_mask(path, g::CGrid; attributes = Dict{String, Any}(),
                               overwrite = false)
     check_writable(path, overwrite)
     nx, ny, nz = g.nx, g.ny, g.nz
@@ -87,7 +87,7 @@ end
 Write `field` (nx, ny, nz, nt), located at grid points `point` (`:t`, `:u`,
 `:v` or `:w`), as variable `name` with time axis `times` [s since `time_origin`].
 """
-function write_nemo_field(path, g::RegularLonLatCGrid, point::Symbol, name, field, times;
+function write_nemo_field(path, g::CGrid, point::Symbol, name, field, times;
                           units, long_name, time_origin, attributes = Dict{String, Any}(),
                           overwrite = false)
     nt = length(times)

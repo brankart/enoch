@@ -27,7 +27,7 @@ const SEED_SCHEMA = ParameterSchema(
                           description = "release times are in seconds since this date (must match the velocity files)"),
             ParameterSpec("grid_file", String, "";
                           description = "mesh_mask of the model grid (required by gaussian: resampling on land)"),
-            ParameterSpec("grid_type", String, "regular_lonlat"; allowed = ["regular_lonlat"],
+            ParameterSpec("grid_type", String, "regular_lonlat"; allowed = GRID_TYPES,
                           description = "type of model grid"),
             ParameterSpec("rng_seed", Int, 1; bounds = (0, typemax(Int)),
                           description = "seed of the random number generator (Xoshiro)"),

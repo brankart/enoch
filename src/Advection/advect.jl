@@ -21,11 +21,13 @@ radius. `callback(particles, t, n)` is called at the start (n = 0, after the
 releases at the start time) and after each step n (time t).
 Returns `particles`.
 """
-function advect!(particles::Particles, velocity, grid::RegularLonLatCGrid;
+function advect!(particles::Particles, velocity, grid::CGrid;
                  timestep_s, duration_s, start_time_s = 0.0, timestepper = "rk4",
                  direction = "forward", mode = "3d", boundaries = BoundaryConditions(),
                  diffusion = nothing, callback = nothing)
     timestep_s > 0 || throw(ArgumentError("timestep_s must be positive"))
+    grid isa CurvilinearCGrid && !(velocity isa GriddedVelocity) &&
+        throw(ArgumentError("curvilinear grids need a GriddedVelocity (analytic velocities are lon-lat)"))
     duration_s >= 0 || throw(ArgumentError("duration_s must be ≥ 0"))
     timestepper in TIMESTEPPERS ||
         throw(ArgumentError("unknown time stepper '$timestepper' (available: $TIMESTEPPERS)"))

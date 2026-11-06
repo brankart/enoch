@@ -6,17 +6,24 @@
 # Vertical: gdept_1d, gdepw_1d, e3t_1d (full-cell z-levels); the bottom face
 # is gdepw_1d[nz] + e3t_1d[nz]. Mask: tmask. The sphere radius is not stored
 # in NEMO files and is a user parameter.
-# Curvilinear NEMO grids (ORCA, rotated) need another grid type (later step).
+# grid_type "curvilinear": any orthogonal NEMO grid (ORCA extractions such as
+# MED12, rotated grids). Reads glam*/gphi*/e1*/e2* at T, U, V, F points,
+# gdept_1d, gdepw_1d, e3t_1d, tmask, and e3t_0 when present: the bottom of
+# each water column is Σ_k tmask e3t_0 (partial bottom cells); without
+# e3t_0, full cells are assumed. Only the reference (1-D) levels are used for
+# vertical interpolation (fixed z-levels; see docs/src/numerics.md).
 
 const GRID_TOLERANCE_DEG = 1e-6
+const GRID_TYPES = ("regular_lonlat", "curvilinear")
 
 """
     read_grid(path; grid_type = "regular_lonlat", earth_radius_m = DEFAULT_EARTH_RADIUS_M)
 """
 function read_grid(path; grid_type = "regular_lonlat", earth_radius_m = DEFAULT_EARTH_RADIUS_M)
-    grid_type == "regular_lonlat" ||
-        throw(ArgumentError("unsupported grid type '$grid_type' (available: regular_lonlat)"))
+    grid_type in GRID_TYPES ||
+        throw(ArgumentError("unsupported grid type '$grid_type' (available: $(join(GRID_TYPES, ", ")))"))
     isfile(path) || throw(ArgumentError("grid file not found: $path"))
+    grid_type == "curvilinear" && return read_curvilinear_grid(path; earth_radius_m)
     NCDataset(path) do ds
         for name in ("glamt", "gphit", "glamu", "gphiv", "gdept_1d", "gdepw_1d", "e3t_1d", "tmask")
             haskey(ds, name) || throw(ArgumentError("$path: variable '$name' not found"))
@@ -47,5 +54,26 @@ function read_grid(path; grid_type = "regular_lonlat", earth_radius_m = DEFAULT_
         size(tmask) == (nx, ny, nz) || throw(ArgumentError("$path: tmask size mismatch"))
         return RegularLonLatCGrid(nx, ny, nz, lons[1], lats[1], dlon, dlat, depth_t, depth_w,
                                   depth_w[end] + e3t[end], Float64(earth_radius_m), false, tmask)
+    end
+end
+
+function read_curvilinear_grid(path; earth_radius_m = DEFAULT_EARTH_RADIUS_M)
+    NCDataset(path) do ds
+        names = [p * x for p in ("glam", "gphi", "e1", "e2") for x in ("t", "u", "v", "f")]
+        for name in [names; "gdept_1d"; "gdepw_1d"; "e3t_1d"; "tmask"]
+            haskey(ds, name) || throw(ArgumentError("$path: variable '$name' not found"))
+        end
+        horizontal(prefix) = GridPoints(Tuple(Float64.(ds[prefix * x].var[:, :, 1])
+                                              for x in ("t", "u", "v", "f")))
+        tmask = Int8.(ds["tmask"].var[:, :, :, 1])
+        depth_w = Float64.(ds["gdepw_1d"].var[:, 1])
+        e3t_1d = Float64.(ds["e3t_1d"].var[:, 1])
+        column_bottom = haskey(ds, "e3t_0") ?
+            dropdims(sum(Float64.(ds["e3t_0"].var[:, :, :, 1]) .* tmask; dims = 3); dims = 3) : nothing
+        return CurvilinearCGrid(; lon = horizontal("glam"), lat = horizontal("gphi"),
+                                  e1 = horizontal("e1"), e2 = horizontal("e2"),
+                                  depth_t_m = Float64.(ds["gdept_1d"].var[:, 1]), depth_w_m = depth_w,
+                                  depth_bottom_m = depth_w[end] + e3t_1d[end], tmask,
+                                  column_bottom_m = column_bottom, earth_radius_m)
     end
 end

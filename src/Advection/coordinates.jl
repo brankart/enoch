@@ -26,3 +26,11 @@ Time derivative of the grid state coordinates.
 """
 @inline state_tendency(g::RegularLonLatCGrid, velocity, three_d::Bool, x, y, depth, t) =
     lonlat_tendency(velocity, g.earth_radius_m, three_d, x, y, depth, t)
+
+# Curvilinear grids: index space. The gridded velocity already holds
+# u / e1u and v / e2v (fractional indices per second), see GriddedVelocity.
+@inline function state_tendency(g::CurvilinearCGrid, velocity::GriddedVelocity, three_d::Bool,
+                                ξ, η, depth, t)
+    dξ, dη, w = velocity_at(velocity, ξ, η, depth, t)
+    return (dξ, dη, three_d ? -w : 0.0)
+end

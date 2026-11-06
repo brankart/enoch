@@ -1,7 +1,8 @@
 # Velocity providers used by the advection.
 #
-# Components: u eastward, v northward [m s-1] and w vertical [m s-1],
-# positive UPWARD (NEMO convention), while depth is positive downward.
+# Components: u, v along the grid directions i, j [m s-1] (eastward and
+# northward on regular lon-lat grids) and w vertical [m s-1], positive
+# UPWARD (NEMO convention), while depth is positive downward.
 # Every provider implements
 #   ensure_window!(velocity, ta, tb)     prepare the time interval [ta, tb]
 #   velocity_at(velocity, lon, lat, depth, t) -> (u, v, w)
@@ -24,7 +25,7 @@ struct GriddedVelocity{G, U, V, W, I}
     scheme :: I
 end
 
-function GriddedVelocity(grid::RegularLonLatCGrid, u_source::AbstractRecordSource,
+function GriddedVelocity(grid::CGrid, u_source::AbstractRecordSource,
                          v_source::AbstractRecordSource, w_source::AbstractRecordSource;
                          nslots = 3, interpolation = "linear")
     expected = (grid.nx, grid.ny, grid.nz)
@@ -32,8 +33,23 @@ function GriddedVelocity(grid::RegularLonLatCGrid, u_source::AbstractRecordSourc
         record_size(s) == expected ||
             throw(DimensionMismatch("$name records have size $(record_size(s)), grid is $expected"))
     end
+    u_source, v_source, w_source = grid_velocity_sources(grid, u_source, v_source, w_source)
     return GriddedVelocity(grid, FieldWindow(u_source; nslots), FieldWindow(v_source; nslots),
                            FieldWindow(w_source; nslots), interpolation_scheme(interpolation))
+end
+
+# Regular lon-lat grids: velocities in m/s, used as read.
+grid_velocity_sources(grid::RegularLonLatCGrid, u, v, w) = (u, v, w)
+
+# Curvilinear grids: index-space velocities u·umask/e1u, v·vmask/e2v [s⁻¹];
+# w·tmask [m s⁻¹] (W(k) is the top face of T cell k). Masking guarantees
+# zero velocity at land points whatever the land values of the files.
+function grid_velocity_sources(g::CurvilinearCGrid, u, v, w)
+    nz = g.nz
+    umask, vmask = point_mask(g, :u), point_mask(g, :v)
+    fu = [umask[i, j, k] / g.e1.u[i, j] for i in 1:g.nx, j in 1:g.ny, k in 1:nz]
+    fv = [vmask[i, j, k] / g.e2.v[i, j] for i in 1:g.nx, j in 1:g.ny, k in 1:nz]
+    return ScaledRecords(u, fu), ScaledRecords(v, fv), ScaledRecords(w, Float64.(g.tmask))
 end
 
 function ensure_window!(vel::GriddedVelocity, ta, tb)
