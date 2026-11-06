@@ -1,0 +1,31 @@
+# Solid-body rotation about (0°E, 45°N): every particle closes its circle in
+# period_s = 10 days. Fields split into files of 4 records (tests file sequences).
+# Run from the repository root:
+#   julia bin/enoch.jl vortex validation/axisymmetric_vortex/solid_body.toml
+
+[vortex]
+profile = "solid_body"
+rotation = "counterclockwise"
+center_lon_deg = 0.0
+center_lat_deg = 45.0
+period_s = 864000.0
+
+[grid]
+lon_min_deg = -10.0
+lon_max_deg = 10.0
+lat_min_deg = 35.0
+lat_max_deg = 55.0
+dlon_deg = 0.1
+dlat_deg = 0.1
+nz = 3
+depth_max_m = 300.0
+land_border = true
+
+[time]
+nt = 11
+dt_s = 259200.0
+
+[output]
+directory = "validation/axisymmetric_vortex/output/solid_body"
+prefix = "vortex"
+records_per_file = 4

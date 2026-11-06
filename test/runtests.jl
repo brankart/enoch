@@ -1,0 +1,10 @@
+using Test
+using Enoch
+
+@testset "Enoch" begin
+    include("test_parameters.jl")
+    include("test_spherical.jl")
+    include("test_grid.jl")
+    include("test_vortex.jl")
+    include("test_vortex_files.jl")
+end

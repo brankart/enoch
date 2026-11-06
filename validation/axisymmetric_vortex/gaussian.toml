@@ -1,0 +1,31 @@
+# Axisymmetric Gaussian vortex centred at (0°E, 45°N), Vmax = 1 m/s at 2°.
+# Run from the repository root:
+#   julia bin/enoch.jl vortex validation/axisymmetric_vortex/gaussian.toml
+
+[vortex]
+profile = "gaussian"
+rotation = "counterclockwise"
+center_lon_deg = 0.0
+center_lat_deg = 45.0
+max_speed_m_s = 1.0
+radius_max_deg = 2.0
+
+[grid]
+lon_min_deg = -10.0
+lon_max_deg = 10.0
+lat_min_deg = 35.0
+lat_max_deg = 55.0
+dlon_deg = 0.1
+dlat_deg = 0.1
+nz = 3
+depth_max_m = 300.0
+land_border = true
+
+[time]
+nt = 11
+dt_s = 259200.0      # 3 days -> 30 days covered
+
+[output]
+directory = "validation/axisymmetric_vortex/output/gaussian"
+prefix = "vortex"
+records_per_file = 0

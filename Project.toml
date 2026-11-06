@@ -1,0 +1,19 @@
+name = "Enoch"
+uuid = "e7aaae86-2a66-4077-857b-9b76d502de78"
+version = "0.1.0"
+authors = ["Jean-Michel Brankart"]
+
+[deps]
+NCDatasets = "85f8d34a-cbdd-5861-8df4-14fed0d494ab"
+TOML = "fa267f1f-6049-4f14-aa54-33bafae1ed76"
+
+[compat]
+NCDatasets = "0.14.15"
+TOML = "1"
+julia = "1.10"
+
+[extras]
+Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
+
+[targets]
+test = ["Test"]

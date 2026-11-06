@@ -1,0 +1,11 @@
+# Python virtual environment and caches
+visualization/.venv/
+__pycache__/
+
+# Outputs of test cases and runs
+vortex_output/
+validation/**/output/
+
+# Editors / OS
+*.swp
+.DS_Store
