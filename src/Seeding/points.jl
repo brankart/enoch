@@ -5,9 +5,10 @@
 #               lon_deg, lat_deg, depth_m, release_time_s
 #           separated by commas and/or blanks; lines starting with '#' and a
 #           non-numeric header line are ignored.
-# `source` = 0 (no release site) for both methods.
+# `source` = 0 (no release site) for both methods. Explicit positions are
+# not resampled: a particle on land is lost at release (recorded).
 
-function seed_particles(::Val{:points}, params, rng)
+function seed_particles(::Val{:points}, params, rng; grid = nothing)
     p = params["points"]
     n = length(p["lon_deg"])
     all(length(p[k]) == n for k in ("lat_deg", "depth_m", "release_time_s")) ||
@@ -17,7 +18,7 @@ function seed_particles(::Val{:points}, params, rng)
             release_time = copy(p["release_time_s"]), source = zeros(Int, n))
 end
 
-function seed_particles(::Val{:csv}, params, rng)
+function seed_particles(::Val{:csv}, params, rng; grid = nothing)
     path = params["csv"]["file"]
     isfile(path) || throw(ArgumentError("[csv] file not found: $path"))
     rows = Vector{Float64}[]

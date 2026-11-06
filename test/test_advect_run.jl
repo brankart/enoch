@@ -91,7 +91,8 @@ end
         cd(dir) do
             write_test_vortex("member01")
             write_test_vortex("member02"; rotation = "clockwise", records_per_file = 0)
-            seed = Dict("seeding" => Dict("method" => "gaussian", "label" => "A", "rng_seed" => 5),
+            seed = Dict("seeding" => Dict("method" => "gaussian", "label" => "A", "rng_seed" => 5,
+                                          "grid_file" => "member01/vortex_mesh_mask.nc"),
                         "gaussian" => Dict("center_lon_deg" => [0.0, 2.6], "center_lat_deg" => [46.0, 45.0],
                                            "sigma_deg" => 0.1, "particles_per_center" => 50,
                                            "release_times_s" => [0.0, 21600.0]))
@@ -130,7 +131,7 @@ end
                 @test ds.dim["trajectory"] == 200 && ds.dim["obs"] == 17
                 @test dimnames(ds["lon"]) == ("obs", "trajectory")
                 @test ds["trajectory"].attrib["cf_role"] == "trajectory_id"
-                lon, time = ds["lon"].var[:, :], ds["time"].var[:, :]
+                lon, time = ds["lon"].var[:, :], ds["time"].var[:]
                 # Bit-identical to the in-memory run (NaN after a loss).
                 @test isequal(lon[end, :], ifelse.(active, p.lon, NaN))
                 @test isequal(ds["lat"].var[end, :], ifelse.(active, p.lat, NaN))
@@ -138,12 +139,13 @@ end
                 @test isequal(ds["lon_lost"].var[:], ifelse.(active, NaN, p.lon))
                 # Release at 21600 s = obs 3: not before, exactly at the seed position at obs 3.
                 @test all(isnan, lon[1:2, 101:200]) && lon[3, 101:200] == seedA.lon[101:200]
-                @test time[3, 101] == 21600.0 && isnan(time[2, 101]) && time[1, 1] == 0.0
-                # A few particles of the cloud at 2.6°E are seeded on the land
-                # border (λ > 2.95°): lost at their release.
-                lost = ds["status"].var[:] .== LOST_COAST
-                @test 0 < count(lost) < 10 && count(lost) + count(active) == 200
-                @test all(ds["time_lost"].var[lost] .== seedA.release_time[lost])
+                @test time == collect(0.0:10800.0:172800.0)            # time(obs), shared
+                @test dimnames(ds["time"]) == ("obs",)
+                # The cloud at 2.6°E is resampled away from the land border
+                # (λ > 2.95°): no particle is lost at release.
+                @test all(seedA.lon .< 2.95)
+                lost = ds["status"].var[:] .!= ACTIVE
+                @test all(ds["time_lost"].var[:][lost] .> seedA.release_time[lost])
                 @test ds["source"].var[1:50] == fill(1, 50) && ds["source"].var[51:100] == fill(2, 50)
                 @test all(isnan, ds["time_lost"].var[active])
             end
@@ -171,25 +173,21 @@ end
             @test_throws ArgumentError run_advection(params; members = [3], verbose = false)
             @test_throws ArgumentError run_advection(params; verbose = false)     # files exist
 
-            # Losses are recorded with their position.
-            seed["seeding"]["label"] = "C"
-            seed["gaussian"]["center_lon_deg"] = [2.85]
-            seed["gaussian"]["center_lat_deg"] = [45.0]
-            seed["gaussian"]["release_times_s"] = [0.0]
-            run_seeding(validate_parameters(seed, "seed"); verbose = false)
+            # Losses are recorded with their position: explicit points (not
+            # resampled) on the land border, beyond the grid edge, and in the ocean.
+            points = Dict("seeding" => Dict("method" => "points", "label" => "C"),
+                          "points" => Dict("lon_deg" => [2.97, 3.2, 1.0], "lat_deg" => [45.0, 45.0, 45.0],
+                                           "depth_m" => [10.0, 10.0, 10.0],
+                                           "release_time_s" => [0.0, 0.0, 0.0]))
+            run_seeding(validate_parameters(points, "seed"); verbose = false)
             raw["particles"]["labels"] = ["C"]
             raw["ensemble"]["members"] = [1]
             raw["output"]["directory"] = "out_c"
             run_advection(validate_parameters(raw, "advect"); verbose = false)
             NCDataset("out_c/traj_C_m01.nc") do ds
-                # Seeded east of 2.95°E: on the land border (coast) or beyond
-                # the grid edge at 3.05°E (open boundary), lost at release.
-                status = ds["status"].var[:]
-                lost = status .!= ACTIVE
-                @test any(status .== LOST_COAST)
-                @test all(s -> s in (ACTIVE, LOST_COAST, LOST_OPEN_BOUNDARY), status)
-                @test all(isfinite, ds["lon_lost"].var[lost]) && all(isnan, ds["lon_lost"].var[.!lost])
-                @test all(ds["lon_lost"].var[lost] .>= 2.95)
+                @test ds["status"].var[:] == [LOST_COAST, LOST_OPEN_BOUNDARY, ACTIVE]
+                @test ds["lon_lost"].var[1:2] == [2.97, 3.2] && isnan(ds["lon_lost"].var[3])
+                @test ds["time_lost"].var[1:2] == [0.0, 0.0]
             end
 
             # Errors: time origin mismatch, output interval.
@@ -212,7 +210,8 @@ end
     mktempdir() do dir
         cd(dir) do
             write_test_vortex("m1")
-            write("seed.toml", "[seeding]\nlabel = \"S\"\n[gaussian]\ncenter_lat_deg = [45.5]\nparticles_per_center = 10\n")
+            write("seed.toml", "[seeding]\nlabel = \"S\"\ngrid_file = \"m1/vortex_mesh_mask.nc\"\n" *
+                               "[gaussian]\ncenter_lat_deg = [45.5]\nparticles_per_center = 10\n")
             write("advect.toml", """
                 [input]
                 grid_file = "m1/vortex_mesh_mask.nc"

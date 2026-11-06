@@ -9,7 +9,7 @@ which must be the time origin of the velocity files.
 
 | Method | Section | Description |
 |---|---|---|
-| `gaussian` | `[gaussian]` | isotropic Gaussian clouds around centres |
+| `gaussian` | `[gaussian]` | isotropic Gaussian clouds around centres, truncated by the ocean mask |
 | `points` | `[points]` | explicit lists `lon_deg`, `lat_deg`, `depth_m`, `release_time_s` |
 | `csv` | `[csv]` | text file, columns lon, lat, depth, release_time (commas or blanks; `#` comments and one header line allowed) |
 
@@ -29,8 +29,16 @@ isotropic Gaussian of standard deviation σ R in metres along each axis.
 A new independent sample is drawn for every release time. All particles are
 at `depth_m`. `source` = index of the centre.
 
-Particles drawn on land or outside the grid are not resampled: they are
-lost at their release time during the advection (status recorded).
+**Truncation by the mask.** Gaussian seeding requires the model grid
+(`[seeding] grid_file`). A draw is rejected and redrawn when the particle
+would not be active at its release: land cell, depth below the bottom,
+outermost row of the grid or outside it (same test as the advection, see
+[numerics.md](numerics.md)). The distribution is therefore the Gaussian
+restricted to the ocean domain and renormalised. More than 1000 draws per
+particle on average for a centre (centre essentially on land) is an error.
+
+Explicit positions (`points`, `csv`) are not resampled: a particle on land
+is lost at its release (status and position recorded).
 
 ### Reproducibility
 

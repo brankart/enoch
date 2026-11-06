@@ -4,6 +4,7 @@ method = "gaussian"
 label = "A"
 output_file = "work/particles_{label}.nc"
 rng_seed = 1
+grid_file = "work/member1/vortex_mesh_mask.nc"   # resampling on land
 
 [gaussian]
 center_lon_deg = [0.0, 3.0]

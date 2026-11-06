@@ -1,5 +1,6 @@
 using Enoch: tangent_to_sphere, sphere_to_tangent, great_circle_distance, seed_particles,
-             validate_parameters, run_seeding, read_particle_file
+             validate_parameters, run_seeding, read_particle_file, RegularLonLatCGrid,
+             write_nemo_mesh_mask, classify_position, ACTIVE
 using Random
 using Statistics: mean, std, cor
 
@@ -20,6 +21,11 @@ using Statistics: mean, std, cor
         @test tangent_to_sphere(5.0, 5.0, 0.0, 0.0) == (5.0, 5.0)
     end
 
+    # Ocean grid without land border (only the outermost row is excluded).
+    ocean = RegularLonLatCGrid(; lon_min_deg = -10.0, lon_max_deg = 30.0, lat_min_deg = 30.0,
+                                 lat_max_deg = 80.0, dlon_deg = 0.5, dlat_deg = 0.5, nz = 2,
+                                 depth_max_m = 100.0, land_border = false)
+
     gauss(; kw...) = validate_parameters(Dict("seeding" => Dict("method" => "gaussian"),
                                               "gaussian" => Dict{String, Any}(string(k) => v for (k, v) in kw)),
                                          "seed")
@@ -28,7 +34,7 @@ using Statistics: mean, std, cor
         σ, n = 0.5, 20000
         p = gauss(center_lon_deg = [10.0], center_lat_deg = [60.0], sigma_deg = σ,
                   particles_per_center = n)
-        s = seed_particles("gaussian", p, Xoshiro(7))
+        s = seed_particles("gaussian", p, Xoshiro(7); grid = ocean)
         tangent = [sphere_to_tangent(10.0, 60.0, λ, φ) for (λ, φ) in zip(s.lon, s.lat)]
         ξ, η = rad2deg.(first.(tangent)), rad2deg.(last.(tangent))
         @test abs(mean(ξ)) < 4σ / sqrt(n) && abs(mean(η)) < 4σ / sqrt(n)
@@ -41,15 +47,43 @@ using Statistics: mean, std, cor
     @testset "gaussian layout and reproducibility" begin
         p = gauss(center_lon_deg = [0.0, 5.0], center_lat_deg = [40.0, 41.0],
                   particles_per_center = 3, release_times_s = [0.0, 3600.0])
-        s = seed_particles("gaussian", p, Xoshiro(1))
+        s = seed_particles("gaussian", p, Xoshiro(1); grid = ocean)
         @test length(s.lon) == 12
         @test s.source == [1, 1, 1, 2, 2, 2, 1, 1, 1, 2, 2, 2]
         @test s.release_time == [fill(0.0, 6); fill(3600.0, 6)]
         @test s.lon[1:6] != s.lon[7:12]                           # new sample per release
-        @test seed_particles("gaussian", p, Xoshiro(1)).lon == s.lon
-        @test seed_particles("gaussian", p, Xoshiro(2)).lon != s.lon
+        @test seed_particles("gaussian", p, Xoshiro(1); grid = ocean).lon == s.lon
+        @test seed_particles("gaussian", p, Xoshiro(2); grid = ocean).lon != s.lon
         @test_throws ArgumentError seed_particles("gaussian",
-            gauss(center_lon_deg = [0.0, 1.0], center_lat_deg = [40.0]), Xoshiro(1))
+            gauss(center_lon_deg = [0.0, 1.0], center_lat_deg = [40.0]), Xoshiro(1); grid = ocean)
+        @test_throws ArgumentError seed_particles("gaussian", p, Xoshiro(1))     # no grid
+    end
+
+    @testset "gaussian truncated by the mask" begin
+        # Coast along the meridian 10.25°E: T cells with λ ≥ 10.5° are land.
+        coast = RegularLonLatCGrid(; lon_min_deg = -10.0, lon_max_deg = 30.0, lat_min_deg = 30.0,
+                                     lat_max_deg = 80.0, dlon_deg = 0.5, dlat_deg = 0.5, nz = 2,
+                                     depth_max_m = 100.0, land_border = false)
+        coast.tmask[42:end, :, :] .= 0
+        σ, n = 0.5, 20000
+        p = gauss(center_lon_deg = [10.25], center_lat_deg = [60.0], sigma_deg = σ,
+                  particles_per_center = n)
+        s = seed_particles("gaussian", p, Xoshiro(3); grid = coast)
+        @test length(s.lon) == n
+        @test all(classify_position(coast, λ, φ, 10.0) == ACTIVE for (λ, φ) in zip(s.lon, s.lat))
+        tangent = [sphere_to_tangent(10.25, 60.0, λ, φ) for (λ, φ) in zip(s.lon, s.lat)]
+        ξ, η = rad2deg.(first.(tangent)), rad2deg.(last.(tangent))
+        # East component: half-normal on ξ < 0 (mean −σ√(2/π), second moment σ²);
+        # north component unaffected.
+        @test all(ξ .< 0)
+        @test abs(mean(ξ) + σ * sqrt(2 / π)) < 4σ / sqrt(n)
+        @test mean(ξ .^ 2) ≈ σ^2 rtol = 0.04
+        @test std(η) ≈ σ rtol = 0.03
+
+        land = gauss(center_lon_deg = [25.0], center_lat_deg = [60.0], sigma_deg = 0.1)
+        @test_throws ArgumentError seed_particles("gaussian", land, Xoshiro(1); grid = coast)
+        deep = gauss(depth_m = 100.0)
+        @test_throws ArgumentError seed_particles("gaussian", deep, Xoshiro(1); grid = ocean)
     end
 
     @testset "points and csv" begin
@@ -78,7 +112,9 @@ using Statistics: mean, std, cor
 
     @testset "particle file" begin
         mktempdir() do dir
+            mesh = write_nemo_mesh_mask(joinpath(dir, "mesh.nc"), ocean)
             raw = Dict("seeding" => Dict("method" => "gaussian", "label" => "site1", "rng_seed" => 3,
+                                         "grid_file" => mesh,
                                          "output_file" => joinpath(dir, "p_{label}.nc"),
                                          "time_origin" => "1990-01-01 00:00:00"),
                        "gaussian" => Dict("particles_per_center" => 5, "release_times_s" => [0.0, 7200.0]))
@@ -86,7 +122,7 @@ using Statistics: mean, std, cor
             path = redirect_stdout(() -> run_seeding(params), devnull)
             @test path == joinpath(dir, "p_site1.nc")
             f = read_particle_file(path)
-            expected = seed_particles("gaussian", params, Xoshiro(3))
+            expected = seed_particles("gaussian", params, Xoshiro(3); grid = ocean)
             @test f.id == 1:10 && f.lon == expected.lon && f.lat == expected.lat
             @test f.release_time == expected.release_time && f.source == expected.source
             @test f.label == "site1" && f.time_units == "seconds since 1990-01-01 00:00:00"

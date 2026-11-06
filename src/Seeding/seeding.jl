@@ -1,14 +1,16 @@
 # Seeding: build initial particle sets by named methods and write them as a
 # standard particle file (src/IO/particle_file.jl), read by `enoch advect`.
 #
-# A method is a function `seed_particles(::Val{:name}, params, rng)`
-# returning a NamedTuple (lon, lat, depth, release_time, source) of vectors.
+# A method is a function `seed_particles(::Val{:name}, params, rng; grid)`
+# returning a NamedTuple (lon, lat, depth, release_time, source) of vectors;
+# `grid` is the model grid (or nothing if no grid file is given).
 # To add a method: write it in a new file of src/Seeding, add its name to
 # SEEDING_METHODS, and its parameter section (if any) to SEED_SCHEMA.
 
 const SEEDING_METHODS = ("gaussian", "points", "csv")
 
-seed_particles(name::AbstractString, params, rng) = seed_particles(Val(Symbol(name)), params, rng)
+seed_particles(name::AbstractString, params, rng; grid = nothing) =
+    seed_particles(Val(Symbol(name)), params, rng; grid)
 
 const SEED_SCHEMA = ParameterSchema(
     "seed",
@@ -23,6 +25,10 @@ const SEED_SCHEMA = ParameterSchema(
                           description = "particle file to write; {label} is replaced by the label"),
             ParameterSpec("time_origin", String, "2000-01-01 00:00:00";
                           description = "release times are in seconds since this date (must match the velocity files)"),
+            ParameterSpec("grid_file", String, "";
+                          description = "mesh_mask of the model grid (required by gaussian: resampling on land)"),
+            ParameterSpec("grid_type", String, "regular_lonlat"; allowed = ["regular_lonlat"],
+                          description = "type of model grid"),
             ParameterSpec("rng_seed", Int, 1; bounds = (0, typemax(Int)),
                           description = "seed of the random number generator (Xoshiro)"),
             ParameterSpec("overwrite", Bool, false; description = "overwrite an existing file"),
@@ -48,7 +54,8 @@ particle file.
 function run_seeding(params; verbose = true)
     s = params["seeding"]
     rng = Random.Xoshiro(s["rng_seed"])
-    particles = seed_particles(s["method"], params, rng)
+    grid = isempty(s["grid_file"]) ? nothing : read_grid(s["grid_file"]; grid_type = s["grid_type"])
+    particles = seed_particles(s["method"], params, rng; grid)
     all(d -> d >= 0, particles.depth) || throw(ArgumentError("seeded depths must be ≥ 0"))
     path = replace(s["output_file"], "{label}" => s["label"])
     attributes = Dict{String, Any}("label" => s["label"], "seeding_method" => s["method"],

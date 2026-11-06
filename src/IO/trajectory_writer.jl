@@ -1,16 +1,19 @@
-# Trajectory output in the CF "trajectory" layout (CF conventions, discrete
-# sampling geometries, multidimensional array representation):
+# Trajectory output, based on the CF "trajectory" layout (discrete sampling
+# geometries, multidimensional array representation), with one deliberate
+# departure: all particles share the output times, so time is stored once,
+# time(obs), instead of time(trajectory, obs) (smaller files; decided by the
+# project owner, INSTRUCT5).
 #
 #   dimensions: trajectory (particles), obs (output times)
 #   trajectory(trajectory)          Int64, cf_role = "trajectory_id"
-#   time(trajectory, obs)           Float64, "seconds since <origin>"
+#   time(obs)                       Float64, "seconds since <origin>"
 #   lon, lat, depth(trajectory, obs) positions (Float64 or Float32)
 #   per trajectory: release_time, source, status (final, flag_values/meanings),
 #                   time_lost, lon_lost, lat_lost, depth_lost
 #   global attribute featureType = "trajectory"
 #
 # An observation is written for a particle when it is active at the output
-# time, or when it was lost exactly at that time; otherwise the values are
+# time, or when it was lost exactly at that time; otherwise the positions are
 # the fill value NaN (_FillValue = NaN). The position where a particle was
 # lost is in lon_lost/lat_lost/depth_lost even when it falls between output
 # times.
@@ -24,7 +27,7 @@ mutable struct TrajectoryWriter{T <: AbstractFloat}
     lon :: Matrix{T}            # buffer (buffer_obs, ntraj)
     lat :: Matrix{T}
     depth :: Matrix{T}
-    time :: Matrix{Float64}
+    time :: Vector{Float64}     # buffer (buffer_obs)
     nbuffered :: Int
     first_obs :: Int            # obs index of the first buffered output
 end
@@ -50,7 +53,7 @@ function open_trajectory_file(path, p::Particles, nobs; source = zeros(Int, leng
         defDim(ds, "obs", nobs)
         write_global_attributes!(ds, attributes)
         ds.attrib["featureType"] = "trajectory"
-        ds.attrib["Conventions"] = "CF-1.8"
+        ds.attrib["comment"] = "CF trajectory layout, except time(obs) shared by all trajectories"
         ds.attrib["title"] = "EnOCH particle trajectories"
 
         defVar(ds, "trajectory", Int64.(p.id), ("trajectory",);
@@ -60,7 +63,8 @@ function open_trajectory_file(path, p::Particles, nobs; source = zeros(Int, leng
         def2d(name, type, attrib) =
             defVar(ds, name, type, ("obs", "trajectory"); fillvalue = type(NaN),
                    chunksizes = chunks, deflatelevel = deflate_level, attrib)
-        def2d("time", Float64, ["units" => time_units, "standard_name" => "time", "axis" => "T"])
+        defVar(ds, "time", Float64, ("obs",); fillvalue = NaN,
+               attrib = ["units" => time_units, "standard_name" => "time", "axis" => "T"])
         def2d("lon", T, ["units" => "degrees_east", "standard_name" => "longitude", "axis" => "X"])
         def2d("lat", T, ["units" => "degrees_north", "standard_name" => "latitude", "axis" => "Y"])
         def2d("depth", T, ["units" => "m", "positive" => "down", "standard_name" => "depth",
@@ -73,7 +77,7 @@ function open_trajectory_file(path, p::Particles, nobs; source = zeros(Int, leng
 
         nt = length(p)
         return TrajectoryWriter{T}(ds, String(path), nobs, fill(T(NaN), B, nt),
-                                   fill(T(NaN), B, nt), fill(T(NaN), B, nt), fill(NaN, B, nt), 0, 1)
+                                   fill(T(NaN), B, nt), fill(T(NaN), B, nt), fill(NaN, B), 0, 1)
     catch
         close(ds)
         rethrow()
@@ -94,8 +98,8 @@ function record!(w::TrajectoryWriter{T}, p::Particles, t) where {T}
         w.lon[row, i] = written ? T(p.lon[i]) : T(NaN)
         w.lat[row, i] = written ? T(p.lat[i]) : T(NaN)
         w.depth[row, i] = written ? T(p.depth[i]) : T(NaN)
-        w.time[row, i] = written ? Float64(t) : NaN
     end
+    w.time[row] = t
     w.nbuffered = row
     row == size(w.lon, 1) && flush_buffer!(w)
     return w
@@ -105,7 +109,7 @@ function flush_buffer!(w::TrajectoryWriter)
     nb = w.nbuffered
     nb == 0 && return w
     obs = w.first_obs:(w.first_obs + nb - 1)
-    w.ds["time"].var[obs, :] = view(w.time, 1:nb, :)
+    w.ds["time"].var[obs] = view(w.time, 1:nb)
     w.ds["lon"].var[obs, :] = view(w.lon, 1:nb, :)
     w.ds["lat"].var[obs, :] = view(w.lat, 1:nb, :)
     w.ds["depth"].var[obs, :] = view(w.depth, 1:nb, :)

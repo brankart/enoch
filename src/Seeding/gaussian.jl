@@ -9,9 +9,19 @@
 # deviation of each tangent-plane component, in degrees of arc.
 # A new independent sample is drawn for every release time.
 # All particles of the cloud are at depth depth_m.
+# Truncation by the mask: a draw is rejected and redrawn when the particle
+# would not be active at release (land cell, below the bottom, outermost row
+# or outside the grid; see classify_position). The resulting distribution is
+# the Gaussian restricted to the ocean domain and renormalised. A centre for
+# which more than MAX_DRAWS_PER_PARTICLE draws are needed per particle on
+# average (mostly land) is an error.
 # `source` = index of the centre (1-based), used to identify release sites.
 
-function seed_particles(::Val{:gaussian}, params, rng)
+const MAX_DRAWS_PER_PARTICLE = 1000
+
+function seed_particles(::Val{:gaussian}, params, rng; grid = nothing)
+    grid === nothing &&
+        throw(ArgumentError("gaussian seeding needs the model grid ([seeding] grid_file) to resample on land"))
     g = params["gaussian"]
     lons, lats = g["center_lon_deg"], g["center_lat_deg"]
     length(lons) == length(lats) && !isempty(lons) ||
@@ -20,17 +30,30 @@ function seed_particles(::Val{:gaussian}, params, rng)
     times = g["release_times_s"]
     isempty(times) && throw(ArgumentError("[gaussian] release_times_s is empty"))
 
+    depth = g["depth_m"]
+    depth < grid.depth_bottom_m ||
+        throw(ArgumentError("[gaussian] depth_m = $depth is below the bottom of the grid"))
     total = length(times) * length(lons) * n
     lon, lat = zeros(total), zeros(total)
     release, source = zeros(total), zeros(Int, total)
     m = 0
-    for t in times, (c, (λc, φc)) in enumerate(zip(lons, lats)), _ in 1:n
-        m += 1
-        ξ, η = σ * randn(rng), σ * randn(rng)
-        lon[m], lat[m] = tangent_to_sphere(λc, φc, ξ, η)
-        release[m], source[m] = t, c
+    for t in times, (c, (λc, φc)) in enumerate(zip(lons, lats))
+        draws = 0
+        for _ in 1:n
+            m += 1
+            while true
+                draws += 1
+                draws <= MAX_DRAWS_PER_PARTICLE * n ||
+                    throw(ArgumentError("gaussian centre $c ($(λc)°, $(φc)°): almost all draws fall " *
+                                        "outside the ocean domain at depth $depth m"))
+                ξ, η = σ * randn(rng), σ * randn(rng)
+                lon[m], lat[m] = tangent_to_sphere(λc, φc, ξ, η)
+                classify_position(grid, lon[m], lat[m], depth) == ACTIVE && break
+            end
+            release[m], source[m] = t, c
+        end
     end
-    return (lon = lon, lat = lat, depth = fill(g["depth_m"], total),
+    return (lon = lon, lat = lat, depth = fill(depth, total),
             release_time = release, source = source)
 end
 

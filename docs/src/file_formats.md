@@ -82,14 +82,17 @@ otherwise `enoch advect` stops.
 
 One file per label and ensemble member (and per particle part with
 `--part K/N`): `<directory>/<prefix>_<label>_m<member>[_p<K>of<N>].nc`.
-Layout: CF discrete sampling geometry, *trajectory*, multidimensional array
-representation (`featureType = "trajectory"`). Compliance with a CF checker
-has not been verified.
+Layout: based on the CF discrete sampling geometry *trajectory*
+(multidimensional array representation, `featureType = "trajectory"`), with
+one deliberate departure: all particles share the output times, so `time`
+is stored once, `time(obs)`, instead of `time(trajectory, obs)` (smaller
+files; project owner's decision). Strict CF tools may therefore not
+recognise the files as CF-compliant.
 
 | Variable | Dimensions (ncdump) | Content |
 |---|---|---|
 | `trajectory` | (trajectory) | particle id (`cf_role = trajectory_id`) |
-| `time` | (trajectory, obs) | output time, `seconds since <origin>` |
+| `time` | (obs) | output time, `seconds since <origin>` |
 | `lon`, `lat`, `depth` | (trajectory, obs) | positions (Float64 or Float32: `precision`) |
 | `release_time`, `source` | (trajectory) | from the particle file |
 | `status` | (trajectory) | final status, `flag_values` 0–4, `flag_meanings` not_released active lost_coast lost_bottom lost_open_boundary |
@@ -98,5 +101,5 @@ has not been verified.
 Observations are at `start_time_s + k × output_interval_s`. A value is
 present when the particle is active at that time (including the output at
 its release time, at its initial position) or was lost exactly then;
-otherwise it is the fill value NaN (`_FillValue = NaN`). Global attributes:
+otherwise the positions are the fill value NaN (`_FillValue = NaN`). Global attributes:
 label, member, part and all run parameters.
