@@ -1,0 +1,37 @@
+# Accuracy of interpolation + RK4 on the Gaussian vortex (0.1° grid), one period.
+# Run from the repository root:
+#   julia bin/enoch.jl vortex-check validation/axisymmetric_vortex/check_gaussian.toml
+# Variants: [check] velocity = "analytic" (time stepping only),
+#           [advection] direction = "backward", timestepper = "euler" | "rk2".
+
+[vortex]
+profile = "gaussian"
+center_lon_deg = 0.0
+center_lat_deg = 45.0
+max_speed_m_s = 1.0
+radius_max_deg = 2.0
+
+[grid]
+lon_min_deg = -10.0
+lon_max_deg = 10.0
+lat_min_deg = 35.0
+lat_max_deg = 55.0
+dlon_deg = 0.1
+dlat_deg = 0.1
+nz = 3
+depth_max_m = 300.0
+
+[time]
+nt = 1               # steady field
+
+[advection]
+timestepper = "rk4"
+timestep_s = 3600.0
+direction = "forward"
+mode = "3d"
+
+[check]
+velocity = "gridded"
+start_alpha_deg = [0.5, 1.0, 2.0, 3.0, 4.0]
+start_depth_m = 10.0
+periods = 1.0

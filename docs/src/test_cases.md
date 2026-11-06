@@ -49,12 +49,14 @@ interpolation on a lon-lat grid is never exact: the case tests both the
 interpolation and the time integration. With `solid_body` the period does not
 depend on the starting point, which isolates time-stepping errors in the phase.
 
-## Diagnostics planned for interpolation/advection tests (steps 4–5)
+## Diagnostics of interpolation/advection tests (`enoch vortex-check`)
 
 For particles started at known positions and advected over n periods:
 - radial error: change of α (should be 0);
 - phase / position error: great-circle distance to the exact position p(t);
 - convergence with time step and grid spacing.
+
+Results: section "Measured accuracy" of [numerics.md](numerics.md).
 
 The tracer `angdist` = α in degrees, written at T points, must remain constant
 along exact trajectories (test of tracer tagging, step 11).

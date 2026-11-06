@@ -9,4 +9,5 @@ using Enoch
     include("test_vortex_files.jl")
     include("test_particles_fields.jl")
     include("test_interpolation.jl")
+    include("test_advection.jl")
 end

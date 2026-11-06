@@ -70,3 +70,11 @@ when looking from the tip of `axis` towards the origin (Rodrigues' formula).
     k_dot_p = dot3(axis, p)
     return add3(add3(scale3(c, p), scale3(s, k_cross_p)), scale3(k_dot_p * (1 - c), axis))
 end
+
+"""
+    great_circle_distance(R, lon1, lat1, lon2, lat2) -> distance [m]
+
+Distance along the sphere of radius `R` [m] between two points [deg].
+"""
+great_circle_distance(R, lon1, lat1, lon2, lat2) =
+    R * angular_distance(lonlat_to_xyz(lon1, lat1), lonlat_to_xyz(lon2, lat2))

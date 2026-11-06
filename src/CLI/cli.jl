@@ -9,6 +9,8 @@ usage: enoch <command> [arguments]
 commands:
   params <schema>         print a commented parameter template (valid TOML)
   vortex <config.toml>    generate the analytic axisymmetric vortex test case
+  vortex-check <config.toml>
+                          accuracy of interpolation and advection on the vortex
   help                    print this message
 
 parameter schemas: $(join(available_schemas(), ", "))
@@ -27,10 +29,17 @@ function command_vortex(args)
     return 0
 end
 
+function command_vortex_check(args)
+    length(args) == 1 || (print(stderr, USAGE); return 2)
+    run_vortex_check(read_parameters(args[1], "vortex_check"))
+    return 0
+end
+
 command_help(args) = (print(USAGE); 0)
 
 const COMMANDS = Dict("params" => command_params,
                       "vortex" => command_vortex,
+                      "vortex-check" => command_vortex_check,
                       "help" => command_help)
 
 """

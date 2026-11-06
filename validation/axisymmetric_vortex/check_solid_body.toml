@@ -1,0 +1,33 @@
+# Solid-body rotation (period 10 days), 0.1° grid, RK4, 3 periods.
+# Time-dependent records (steady values, one every 3 days) exercise the
+# time window. Run from the repository root:
+#   julia bin/enoch.jl vortex-check validation/axisymmetric_vortex/check_solid_body.toml
+
+[vortex]
+profile = "solid_body"
+center_lon_deg = 0.0
+center_lat_deg = 45.0
+period_s = 864000.0
+
+[grid]
+lon_min_deg = -10.0
+lon_max_deg = 10.0
+lat_min_deg = 35.0
+lat_max_deg = 55.0
+dlon_deg = 0.1
+dlat_deg = 0.1
+nz = 3
+depth_max_m = 300.0
+
+[time]
+nt = 11
+dt_s = 259200.0      # records cover 30 days
+
+[advection]
+timestepper = "rk4"
+timestep_s = 3600.0
+
+[check]
+velocity = "gridded"
+start_alpha_deg = [0.5, 1.0, 2.0, 4.0]
+periods = 3.0

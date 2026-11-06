@@ -1,0 +1,105 @@
+# Numerical methods: interpolation, time stepping, boundaries
+
+Code: `src/Fields`, `src/Interpolation`, `src/Advection`.
+
+## Equations of motion
+
+Positions: longitude λ, latitude φ [deg], depth z [m, positive downward].
+Velocities: u eastward, v northward, w upward [m s-1].
+
+    dλ/dt = (180/π) u / (R cos φ)
+    dφ/dt = (180/π) v / R
+    dz/dt = −w        (mode "3d")      dz/dt = 0   (mode "2d": constant depth)
+
+R is the sphere radius (grid parameter, default 6 371 229 m), with no
+correction for depth (thin shell). The equations are singular at the poles;
+grids must not include them.
+
+## Velocity interpolation: scheme `linear`
+
+Each component is interpolated from its own C-grid points:
+
+| Component | Horizontal points | Vertical levels |
+|---|---|---|
+| u | U (λᵢ + Δλ/2, φⱼ) | T levels |
+| v | V (λᵢ, φⱼ + Δφ/2) | T levels |
+| w | T columns | W levels (top faces), plus w = 0 at the bottom face |
+
+- Trilinear in (λ, φ, z), using fractional indices on the regular grid
+  (no search needed). Constant extrapolation outside the outermost points
+  (above the first T level, beyond the last U column, …).
+- Land values are used as stored (0 in NEMO output): velocities decrease
+  linearly to zero towards land points.
+- Linear in time between the two records that bracket t; no extrapolation
+  outside the record range (error); a single record means a steady field.
+- Error: exact for fields linear in each direction (bilinear in λ, φ);
+  2nd order in grid spacing otherwise (measured below).
+
+This scheme is not flux-consistent with the C-grid (unlike Parcels' C-grid
+scheme, Delandmeter & van Sebille 2019, GMD 12, 3571–3584): the interpolated
+velocity is not exactly non-divergent and its normal component at a coast is
+not exactly 0. Another scheme can be added as a new `interpolation_scheme`
+(see `src/Interpolation/linear.jl`).
+
+## Time window
+
+Each field keeps only the records needed by the current step
+(`FieldWindow`), loaded from a record source. The number of slots is
+2 + ceil(|dt| / min record interval), so one step never needs more. A file
+source (NEMO reader, later step) will make reading progressive in time.
+
+## Time stepping
+
+Synchronous fixed steps, t_n = t₀ + n dt, dt < 0 for backward advection.
+
+| Name | Scheme | Order |
+|---|---|---|
+| `euler` | x₁ = x₀ + dt f(x₀, t) | 1 |
+| `rk2` | midpoint: k₂ = f(x₀ + dt/2 k₁, t + dt/2), x₁ = x₀ + dt k₂ | 2 |
+| `rk4` | classical Runge-Kutta | 4 |
+
+Particles become active at the start of the step at which t_n equals their
+release time (release times must lie on the clock; releases before the
+start of the run are rejected). A particle released on land or outside the
+domain is lost immediately.
+
+## Boundary behaviour (applied after each complete step)
+
+| Boundary | Option | Behaviour |
+|---|---|---|
+| surface | `clamp` (default) / `reflect` | z < 0 replaced by 0 / by −z; never lost |
+| coast | `lost` | particle in a land T cell of a land column (land at surface) |
+| bottom | `lost` | below the bottom face, or in a land T cell of a column that is ocean at the surface (includes lateral contact with a bathymetry step) |
+| open boundary | `lost` | outside the grid, non-finite position, or in an ocean T cell of the outermost row (where stencils end) |
+
+A lost particle keeps its detected position and the time of detection (end
+of the step), and is not advected any more. Contact is only checked at the
+end of each step, so dt should be such that |u| dt < grid spacing.
+
+## Measured accuracy (axisymmetric vortex, `test/test_advection.jl`, `enoch vortex-check`)
+
+Gaussian vortex, Vmax = 1 m/s, αm = 1°, particle at α₀ = 1° (T = 6.99e5 s),
+error after half a period:
+
+| Exact velocity | steps | error [m] | ratio |
+|---|---|---|---|
+| euler | 200 / 400 / 800 | 5133 / 2566 / 1283 | 2.0, 2.0 |
+| rk2 | 50 / 100 / 200 | 53.9 / 14.6 / 3.78 | 3.7, 3.85 |
+| rk4 | 10 / 20 / 40 | 39.7 / 2.72 / 0.178 | 14.6, 15.3 |
+
+Gridded velocity, RK4 with 400 steps: error 2052 / 535 / 139 / 35.8 m for
+Δ = 0.2° / 0.1° / 0.05° / 0.025° (ratios 3.84, 3.85, 3.88: 2nd order).
+
+One full period, Gaussian vortex with αm = 2° on a 0.1° grid, RK4, dt = 1 h
+(`validation/axisymmetric_vortex/check_gaussian.toml`): position errors
+185–556 m for α₀ = 0.5°–4°, i.e. 1.6e-4 to 5.3e-4 of the path length;
+max radial drift 7–43 m. On a 0.05° grid: 49–144 m. With the exact velocity:
+≈ 1 mm. Solid-body rotation (`check_solid_body.toml`, 3 periods): 0.2–2 m.
+
+Backward runs give the same errors as forward runs in these checks: the
+start points lie on the symmetry axis of the field and the C-grid points are
+symmetric about it, so backward advection is the mirror image of forward
+advection. The independent check is the forward-then-backward return test.
+
+Threads: results are bit-identical with 1 and 4 threads (100 000 particles,
+240 RK4 steps: 4.7 s with 1 thread, 1.3 s with 4, Apple M2).

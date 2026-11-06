@@ -20,7 +20,8 @@ export read_parameters, validate_parameters, describe_parameters, section_kwargs
        Particles, status_counts, NOT_RELEASED, ACTIVE, LOST_COAST, LOST_BOTTOM,
        LOST_OPEN_BOUNDARY,
        ArrayRecords, ConstantRecords, FieldWindow, GriddedVelocity, AnalyticVelocity,
-       velocity_at
+       velocity_at,
+       advect!, BoundaryConditions, run_vortex_check
 
 include("Utils/constants.jl")
 
@@ -40,11 +41,18 @@ include("Fields/velocity_fields.jl")
 include("Interpolation/index_search.jl")
 include("Interpolation/linear.jl")
 
+include("Advection/coordinates.jl")
+include("Advection/timesteppers.jl")
+include("Advection/boundaries.jl")
+include("Advection/advect.jl")
+include("Advection/advection_parameters.jl")
+
 include("IO/nemo_writer.jl")
 
 include("TestCases/axisymmetric_vortex.jl")
 include("TestCases/vortex_parameters.jl")
 include("TestCases/generate_vortex.jl")
+include("TestCases/vortex_check.jl")
 
 include("CLI/cli.jl")
 

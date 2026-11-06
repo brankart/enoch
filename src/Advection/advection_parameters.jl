@@ -1,0 +1,48 @@
+# Parameter sections shared by every tool that advects particles.
+
+const ADVECTION_SPECS = [
+    ParameterSpec("timestepper", String, "rk4"; allowed = TIMESTEPPERS,
+                  description = "time integration scheme"),
+    ParameterSpec("timestep_s", Float64, 3600.0; units = "s", bounds = (1e-6, 1e10),
+                  description = "time step (positive; the sign follows the direction)"),
+    ParameterSpec("duration_s", Float64, 864000.0; units = "s", bounds = (0, 1e12),
+                  description = "duration of the run (multiple of timestep_s)"),
+    ParameterSpec("start_time_s", Float64, 0.0; units = "s",
+                  description = "start time, in seconds since the time origin of the fields"),
+    ParameterSpec("direction", String, "forward"; allowed = ["forward", "backward"],
+                  description = "advection forward or backward in time"),
+    ParameterSpec("mode", String, "3d"; allowed = ["3d", "2d"],
+                  description = "3d: use w; 2d: horizontal advection at constant depth"),
+    ParameterSpec("interpolation", String, "linear"; allowed = ["linear"],
+                  description = "spatial interpolation scheme of the velocity"),
+]
+
+const BOUNDARY_SPECS = [
+    ParameterSpec("surface", String, "clamp"; allowed = SURFACE_OPTIONS,
+                  description = "particles crossing the surface: clamp to depth 0 or reflect"),
+    ParameterSpec("coast", String, "lost"; allowed = LOSS_OPTIONS,
+                  description = "particles entering a land column"),
+    ParameterSpec("bottom", String, "lost"; allowed = LOSS_OPTIONS,
+                  description = "particles below the bottom or in a land cell under ocean"),
+    ParameterSpec("open_boundary", String, "lost"; allowed = LOSS_OPTIONS,
+                  description = "particles leaving the domain or entering its outermost row"),
+]
+
+"""Boundary conditions from a validated `[boundaries]` section."""
+boundary_conditions(section) =
+    BoundaryConditions(; surface = section["surface"], coast = section["coast"],
+                         bottom = section["bottom"], open_boundary = section["open_boundary"])
+
+"""
+Keyword arguments of `advect!` from a validated `[advection]` section,
+except `duration_s` (given separately by the caller).
+"""
+advection_kwargs(section) =
+    (timestepper = section["timestepper"], timestep_s = section["timestep_s"],
+     start_time_s = section["start_time_s"], direction = section["direction"],
+     mode = section["mode"])
+
+"""Copy of `specs` with the default of parameter `name` replaced by `value`."""
+with_default(specs, name, value) =
+    [s.name == name ? ParameterSpec(s.name, s.type, value, s.units, s.description,
+                                    s.allowed, s.bounds) : s for s in specs]

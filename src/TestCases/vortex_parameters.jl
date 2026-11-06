@@ -1,5 +1,12 @@
 # Parameter schema of the axisymmetric vortex generator (`enoch vortex`).
 
+const VORTEX_GRID_CHECKS = Function[
+    p -> p["grid"]["lon_max_deg"] > p["grid"]["lon_min_deg"] ? nothing :
+         "[grid] lon_max_deg must be larger than lon_min_deg",
+    p -> p["grid"]["lat_max_deg"] > p["grid"]["lat_min_deg"] ? nothing :
+         "[grid] lat_max_deg must be larger than lat_min_deg",
+]
+
 const VORTEX_SCHEMA = ParameterSchema(
     "vortex",
     "Generate an analytic axisymmetric vortex (grid + velocity + tracer, NEMO-like NetCDF files).",
@@ -65,10 +72,7 @@ const VORTEX_SCHEMA = ParameterSchema(
         ],
     ];
     checks = [
-        p -> p["grid"]["lon_max_deg"] > p["grid"]["lon_min_deg"] ? nothing :
-             "[grid] lon_max_deg must be larger than lon_min_deg",
-        p -> p["grid"]["lat_max_deg"] > p["grid"]["lat_min_deg"] ? nothing :
-             "[grid] lat_max_deg must be larger than lat_min_deg",
+        VORTEX_GRID_CHECKS...,
         p -> occursin(r"^[A-Za-z0-9_.-]+$", p["output"]["prefix"]) ? nothing :
              "[output] prefix may only contain letters, digits, '_', '.', '-'",
     ],

@@ -7,9 +7,11 @@ random (ensemble spread) from deterministic (ensemble mean) effects.
 
 Core code in Julia; visualization tools in Python (`visualization/`).
 
-**Status:** early development. Available so far: parameter handling and the
-analytic axisymmetric vortex test case generator. Advection, seeding and
-connectivity diagnostics are not implemented yet.
+**Status:** early development. Available so far: parameter handling, the
+analytic axisymmetric vortex test case, and the advection core (linear
+interpolation of C-grid velocities, Euler/RK2/RK4, forward/backward, 2D/3D,
+boundary behaviour, threads) with its accuracy check. Not yet available:
+reading model files, seeding, particle output, connectivity diagnostics.
 
 ## Installation
 
@@ -37,7 +39,11 @@ pip install --only-binary=netCDF4 -r visualization/requirements.txt
 julia bin/enoch.jl help                    # list commands
 julia bin/enoch.jl params vortex > my.toml # commented parameter template
 julia bin/enoch.jl vortex my.toml          # generate the vortex test case
+julia -t auto bin/enoch.jl vortex-check validation/axisymmetric_vortex/check_gaussian.toml
+                                           # accuracy of interpolation and advection
 ```
+
+Use `julia -t auto` (or `-t N`) to advect particles on several threads.
 
 See `validation/axisymmetric_vortex/` for ready-made configurations.
 
@@ -55,6 +61,10 @@ julia --project=. -e 'using Pkg; Pkg.test()'
 | `src/Parameters` | parameter schemas, TOML reading and validation |
 | `src/Geometry` | spherical geometry |
 | `src/Grids` | grid definitions (regular lon-lat C-grid) |
+| `src/Particles` | particle set (structure of arrays, status codes) |
+| `src/Fields` | field records, time windows, velocity providers |
+| `src/Interpolation` | index search and interpolation schemes |
+| `src/Advection` | equations of motion, time steppers, boundaries, driver |
 | `src/IO` | NetCDF writers |
 | `src/TestCases` | analytic test cases |
 | `src/CLI` | command line commands |

@@ -55,13 +55,14 @@ end
 """
     tcell_index(grid, lon, lat, depth) -> (i, j, k)
 
-Indices of the T cell containing the position. i, j may lie outside 1:nx,
-1:ny (position outside the grid); k = nz + 1 below the bottom face.
+Indices of the T cell containing the (finite) position. i, j may lie outside
+1:nx, 1:ny (position outside the grid); k = nz + 1 below the bottom face.
 Cell (i, j) spans λ_i ± Δλ/2, φ_j ± Δφ/2; cell k spans [W(k), W(k+1)).
 """
 @inline function tcell_index(g::RegularLonLatCGrid, lon, lat, depth)
-    i = floor(Int, (lon - g.lon_min_deg) / g.dlon_deg + 0.5) + 1
-    j = floor(Int, (lat - g.lat_min_deg) / g.dlat_deg + 0.5) + 1
+    # Clamping before conversion keeps far-away positions representable.
+    i = floor(Int, clamp((lon - g.lon_min_deg) / g.dlon_deg + 0.5, -1.0, g.nx + 1.0)) + 1
+    j = floor(Int, clamp((lat - g.lat_min_deg) / g.dlat_deg + 0.5, -1.0, g.ny + 1.0)) + 1
     k = depth >= g.depth_bottom_m ? g.nz + 1 : max(searchsortedlast(g.depth_w_m, depth), 1)
     return i, j, k
 end
