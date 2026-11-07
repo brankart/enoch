@@ -9,8 +9,8 @@
 1. The grid file is read once.
 2. For each ensemble member of `[ensemble] members` (or only `M`):
    the u, v, w files of the member are opened (patterns with `{member}`),
-   and either read entirely (`load = "all"`) or progressively in time
-   (`load = "progressive"`).
+   and read progressively in time (`load = "progressive"`, default) or
+   entirely at the start (`load = "all"`).
 3. For each label of `[particles] labels`, in order: the particle file is
    read, the particles are advected (see [numerics.md](numerics.md)) and the
    trajectories are written to their own file.
@@ -25,7 +25,7 @@ between members come from the velocity fields only.
 
 `load = "all"` reads every record of the files, whatever the run
 duration: with yearly files (366 daily records of 10.8 M points, 87 MB
-each in memory) this is about 32 GB per 3-D variable. Use
+each in memory) this is about 32 GB per 3-D variable. Keep the default
 `load = "progressive"` for model output files.
 
 Input files: each field keeps the file of its last record open (no

@@ -75,8 +75,9 @@ configurable and must be checked against real files.
 - **Values**: CF-decoded (scale_factor/add_offset); missing and non-finite
   values (NaN occur on land in the MED12 files) → 0; on curvilinear grids
   the model masks are also applied.
-- `load = "all"` reads every record at the start; `"progressive"` keeps
-  only the records needed by the current time step.
+- `load = "progressive"` (default) keeps only the records needed by the
+  current time step; `"all"` reads every record of the files at the start.
+  Both give identical results.
 
 ## Particle file (`enoch seed` → `enoch advect`)
 

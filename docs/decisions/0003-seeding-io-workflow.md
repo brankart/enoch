@@ -14,5 +14,5 @@ Date: 2026-11-06.
 | `time(trajectory, obs)` filled only where a position exists; NaN fill values | CF layout, simple masking | proposed |
 | Calendars ignored (offsets only); months/years units rejected | Offsets are calendar-independent | proposed |
 | Velocity missing values replaced by 0 | NEMO land convention | proposed |
-| `load = "all"` (default) or `"progressive"` | PROJECT.md: full map, progressive as an option | approved |
+| `load = "progressive"` (default) or `"all"` | PROJECT.md: full map, progressive reading as an option. Default changed from `"all"` to `"progressive"` (INSTRUCT7b, approved): `"all"` reads every record of the files whatever the run duration (about 32 GB per 3-D variable for yearly CROCO files); results are identical | approved |
 | Runtime stdlib dependency `Random`; test-only `Statistics` | Seeding RNG; test statistics | — |

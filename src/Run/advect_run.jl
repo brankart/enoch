@@ -9,8 +9,8 @@
 # - a member can be selected (`--member M`) so that one process per member
 #   can be launched; particles of a label can be split into N contiguous
 #   parts (`--part K/N`), each written to its own file.
-# Velocity records are either all read in memory at the start (load = "all")
-# or read progressively during the run (load = "progressive").
+# Velocity records are read progressively during the run (load =
+# "progressive", default) or all in memory at the start (load = "all").
 
 const ADVECT_SCHEMA = ParameterSchema(
     "advect",
@@ -37,8 +37,8 @@ const ADVECT_SCHEMA = ParameterSchema(
                           description = "croco only: free-surface variable (in the w_files)"),
             ParameterSpec("vertical_file", String, "";
                           description = "croco only: file with the s-coordinate parameters (default: first w file of the first member)"),
-            ParameterSpec("load", String, "all"; allowed = ["all", "progressive"],
-                          description = "read all velocity records at start, or progressively in time"),
+            ParameterSpec("load", String, "progressive"; allowed = ["all", "progressive"],
+                          description = "read velocity and tracer records progressively in time, or all at start"),
         ],
         "ensemble" => [
             ParameterSpec("members", Vector{Int}, [1]; bounds = (0, 10^9),
