@@ -73,6 +73,8 @@ const ADVECT_SCHEMA = ParameterSchema(
             ParameterSpec("deflate_level", Int, 0; bounds = (0, 9),
                           description = "NetCDF compression level (0 = none)"),
             ParameterSpec("overwrite", Bool, false; description = "overwrite existing output files"),
+            ParameterSpec("progress_interval_s", Float64, 60.0; units = "s", bounds = (0, 1e9),
+                          description = "wall-clock interval between progress lines during a run (0 = none)"),
         ],
     ];
     checks = [
@@ -225,43 +227,100 @@ function run_advection(params; members = nothing, part = 1, nparts = 1, verbose 
 
     paths = String[]
     for member in members
-        velocity, origin = member_velocity(params, grid, member)
-        tracers = member_tracers(params, grid, member, origin)
-        for label in params["particles"]["labels"]
-            seed = read_particle_file(replace(params["particles"]["files"], "{label}" => label))
-            seed_origin = parse_time_units(seed.time_units)
-            seed_origin == (1.0, origin) ||
-                throw(ArgumentError("label $label: release times in \"$(seed.time_units)\", " *
-                                    "velocity times in seconds since \"$origin\""))
-            range = part_range(length(seed.id), part, nparts)
-            particles = Particles(seed.lon[range], seed.lat[range], seed.depth[range];
-                                  release_time = seed.release_time[range], id = seed.id[range])
-            path = output_path(params, label, member, part, nparts)
-            meta = merge(attributes, Dict{String, Any}("label" => label, "member" => member,
-                                                       "part" => "$part/$nparts"))
-            writer = open_trajectory_file(path, particles, nobs; source = seed.source[range],
-                                          time_units = "seconds since $origin",
-                                          precision = params["output"]["precision"],
-                                          deflate_level = params["output"]["deflate_level"],
-                                          attributes = meta, overwrite = params["output"]["overwrite"],
-                                          tracers = [n => a for (n, a) in zip(tracers.names, tracers.attributes)])
-            output(p, t, n) = n % every == 0 &&
-                record!(writer, p, t, ntracers(tracers) == 0 ? () : sample!(tracers, p, t))
-            elapsed = @elapsed try
-                advect!(particles, velocity, grid; advection_kwargs(adv)...,
-                        duration_s = adv["duration_s"], boundaries = bc,
-                        diffusion = random_walk(params["diffusion"], member, label),
-                        callback = output)
-            finally
-                close_trajectory_file!(writer, particles)
+        prepare_s = @elapsed begin
+            velocity, origin = member_velocity(params, grid, member)
+            tracers = member_tracers(params, grid, member, origin)
+        end
+        verbose && (println("member $member: input fields prepared in $(seconds_string(prepare_s)) ",
+                            "(load = \"$(inp["load"])\")"); flush(stdout))
+        try
+            for label in params["particles"]["labels"]
+                seed = read_particle_file(replace(params["particles"]["files"], "{label}" => label))
+                seed_origin = parse_time_units(seed.time_units)
+                seed_origin == (1.0, origin) ||
+                    throw(ArgumentError("label $label: release times in \"$(seed.time_units)\", " *
+                                        "velocity times in seconds since \"$origin\""))
+                range = part_range(length(seed.id), part, nparts)
+                particles = Particles(seed.lon[range], seed.lat[range], seed.depth[range];
+                                      release_time = seed.release_time[range], id = seed.id[range])
+                path = output_path(params, label, member, part, nparts)
+                meta = merge(attributes, Dict{String, Any}("label" => label, "member" => member,
+                                                           "part" => "$part/$nparts"))
+                writer = open_trajectory_file(path, particles, nobs; source = seed.source[range],
+                                              time_units = "seconds since $origin",
+                                              precision = params["output"]["precision"],
+                                              deflate_level = params["output"]["deflate_level"],
+                                              attributes = meta, overwrite = params["output"]["overwrite"],
+                                              tracers = [n => a for (n, a) in zip(tracers.names, tracers.attributes)])
+                timer = RunTimer(velocity, tracers)
+                progress_s = params["output"]["progress_interval_s"]
+                nsteps = round(Int, adv["duration_s"] / adv["timestep_s"])
+                function output(p, t, n)
+                    timer.output_s += @elapsed (n % every == 0 &&
+                        record!(writer, p, t, ntracers(tracers) == 0 ? () : sample!(tracers, p, t)))
+                    if verbose && progress_s > 0 && 0 < n < nsteps && time() - timer.last_print >= progress_s
+                        timer.last_print = time()
+                        println("  member $member, label $label: step $n/$nsteps, ",
+                                "day $(round(n * adv["timestep_s"] / 86400; digits = 2)) of ",
+                                "$(round(adv["duration_s"] / 86400; digits = 2)): ", timing_string(timer))
+                        flush(stdout)
+                    end
+                end
+                try
+                    advect!(particles, velocity, grid; advection_kwargs(adv)...,
+                            duration_s = adv["duration_s"], boundaries = bc,
+                            diffusion = random_walk(params["diffusion"], member, label),
+                            callback = output)
+                finally
+                    timer.output_s += @elapsed close_trajectory_file!(writer, particles)
+                end
+                push!(paths, path)
+                if verbose
+                    counts = join(("$k: $v" for (k, v) in sort!(collect(status_counts(particles))) if v > 0), ", ")
+                    println("member $member, label $label: $(length(particles)) particles, ",
+                            "$(Threads.nthreads()) threads, ", timing_string(timer), " -> $path ($counts)")
+                    flush(stdout)
+                end
             end
-            push!(paths, path)
-            if verbose
-                counts = join(("$k: $v" for (k, v) in sort!(collect(status_counts(particles))) if v > 0), ", ")
-                println("member $member, label $label: $(length(particles)) particles, ",
-                        "$(round(elapsed; digits = 2)) s ($(Threads.nthreads()) threads) -> $path ($counts)")
-            end
+        finally
+            close_files(velocity)
+            close_files(tracers)
         end
     end
     return paths
 end
+
+# Wall-clock breakdown of the advection of one label:
+#   reading  = records loaded by the velocity and tracer windows during the run
+#              (file reading and conversion to the grid units);
+#   output   = tracer sampling and writing of the trajectory file, excluding
+#              the tracer records read meanwhile (counted in reading);
+#   stepping = the rest (time stepping of the particles, boundaries,
+#              diffusion; also the compilation of the code in the first run
+#              of a process).
+mutable struct RunTimer{V, T}
+    velocity :: V
+    tracers :: T
+    start :: Float64           # time() at creation
+    velocity_read0 :: Float64  # load_seconds of the windows at creation
+    tracer_read0 :: Float64
+    output_s :: Float64        # time in the output callback, including tracer reading
+    last_print :: Float64
+end
+
+function RunTimer(velocity, tracers)
+    now = time()
+    return RunTimer(velocity, tracers, now, load_seconds(velocity), load_seconds(tracers), 0.0, now)
+end
+
+function timing_string(r::RunTimer)
+    total = time() - r.start
+    read_velocity = load_seconds(r.velocity) - r.velocity_read0
+    read_tracers = load_seconds(r.tracers) - r.tracer_read0
+    output = max(r.output_s - read_tracers, 0.0)
+    stepping = max(total - read_velocity - read_tracers - output, 0.0)
+    return "$(seconds_string(total)) (reading $(seconds_string(read_velocity + read_tracers)), " *
+           "stepping $(seconds_string(stepping)), output $(seconds_string(output)))"
+end
+
+seconds_string(s) = s < 100 ? "$(round(s; digits = 2)) s" : "$(round(s; digits = 1)) s"

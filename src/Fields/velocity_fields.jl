@@ -59,6 +59,8 @@ function ensure_window!(vel::GriddedVelocity, ta, tb)
     return vel
 end
 
+windows(vel::GriddedVelocity) = (vel.u, vel.v, vel.w)
+
 covers_time(vel::GriddedVelocity, t) =
     covers_time(vel.u, t) && covers_time(vel.v, t) && covers_time(vel.w, t)
 
@@ -73,5 +75,6 @@ struct AnalyticVelocity{F}
 end
 
 ensure_window!(vel::AnalyticVelocity, ta, tb) = vel
+windows(vel::AnalyticVelocity) = ()
 covers_time(vel::AnalyticVelocity, t) = true
 @inline velocity_at(vel::AnalyticVelocity, lon, lat, depth, t) = vel.f(lon, lat, depth, t)

@@ -50,12 +50,22 @@ function expand_file_pattern(pattern::AbstractString)
     return [isempty(dir) ? n : joinpath(dir, n) for n in names]
 end
 
+# File currently open for reading records (kept open between records, so that
+# reading a record does not reopen the file; replaced when the next record is
+# in another file of the sequence; released by `close`).
+mutable struct OpenNetCDFFile
+    file :: Int            # index in `files`, 0 = none open
+    dataset :: Any         # NCDataset or nothing
+    variable :: Any        # the variable in that dataset
+end
+
 """
     NetCDFRecords(files, varname; time_var = "time_counter")
 
 Record source reading `varname` (dimensions x, y, z, time in Julia order, or
 x, y, time for 2-D fields, then nz = 1) from the sequence `files`, one
-record at a time.
+record at a time. The file of the last record read stays open until a
+record of another file is read or `close(source)` is called.
 """
 struct NetCDFRecords <: AbstractRecordSource
     files :: Vector{String}
@@ -66,6 +76,7 @@ struct NetCDFRecords <: AbstractRecordSource
     time_origin :: String
     size3 :: NTuple{3, Int}
     attributes :: Dict{String, Any}   # units, long_name, standard_name of the variable
+    open_file :: OpenNetCDFFile
 end
 
 function NetCDFRecords(files, varname; time_var = "time_counter")
@@ -101,18 +112,29 @@ function NetCDFRecords(files, varname; time_var = "time_counter")
     issorted(times; lt = <=) ||
         throw(ArgumentError("times of '$varname' are not strictly increasing across files $(files)"))
     return NetCDFRecords(collect(String, files), String(varname), file_index, local_index, times,
-                         origin, size3, attributes)
+                         origin, size3, attributes, OpenNetCDFFile(0, nothing, nothing))
 end
 
 record_times(s::NetCDFRecords) = s.times
 record_size(s::NetCDFRecords) = s.size3
 
+function Base.close(s::NetCDFRecords)
+    h = s.open_file
+    h.dataset === nothing || close(h.dataset)
+    h.file, h.dataset, h.variable = 0, nothing, nothing
+    return nothing
+end
+
 function load_record!(dest, s::NetCDFRecords, n)
-    NCDataset(s.files[s.file_index[n]]) do ds
-        v = ds[s.varname]
-        values = ndims(v) == 4 ? v[:, :, :, s.local_index[n]] : v[:, :, s.local_index[n]]
-        dest .= reshape(nonfinite_to_zero.(values), size(dest))
+    h = s.open_file
+    if h.file != s.file_index[n]
+        close(s)
+        ds = NCDataset(s.files[s.file_index[n]])
+        h.file, h.dataset, h.variable = s.file_index[n], ds, ds[s.varname]
     end
+    v = h.variable
+    values = ndims(v) == 4 ? v[:, :, :, s.local_index[n]] : v[:, :, s.local_index[n]]
+    dest .= reshape(nonfinite_to_zero.(values), size(dest))
     return dest
 end
 
@@ -127,6 +149,7 @@ function load_all_records(s::AbstractRecordSource)
     for n in eachindex(times)
         load_record!(view(data, :, :, :, n), s, n)
     end
+    close(s)
     return ArrayRecords(data, times)
 end
 

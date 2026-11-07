@@ -23,6 +23,36 @@ and time axis as the velocity).
 The same particle file is used for every member, so that differences
 between members come from the velocity fields only.
 
+`load = "all"` reads every record of the files, whatever the run
+duration: with yearly files (366 daily records of 10.8 M points, 87 MB
+each in memory) this is about 32 GB per 3-D variable. Use
+`load = "progressive"` for model output files.
+
+Input files: each field keeps the file of its last record open (no
+reopening for every record; about 10 % less reading time on a local disk)
+and closes it when the next record is in another file of the sequence and
+at the end of the member.
+
+## Output on the terminal (timing)
+
+```
+member 1: input fields prepared in 0.3 s (load = "progressive")
+  member 1, label sites: step 218/432, day 4.54 of 9.0: 4.42 s (reading 2.2 s, stepping 1.65 s, output 0.57 s)
+member 1, label sites: 6000 particles, 1 threads, 6.32 s (reading 2.95 s, stepping 2.34 s, output 1.03 s) -> ...
+```
+
+- *prepared*: opening the files (and, with `load = "all"`, reading every
+  record) before the run.
+- *reading*: records loaded during the run by the velocity and tracer
+  windows, including their conversion to the grid units (CROCO: ω/(∂z/∂κ)).
+- *output*: tracer sampling and writing of the trajectory file.
+- *stepping*: the rest: time stepping, boundaries, diffusion, and the
+  compilation of the code during the first label of a process (a few
+  seconds).
+- Progress lines (indented) are printed every
+  `[output] progress_interval_s` seconds of wall-clock time (60 s by
+  default, 0 = none).
+
 ## Parallel execution
 
 - **Threads** (`julia -t N`): particles are advected in parallel threads
@@ -35,6 +65,31 @@ between members come from the velocity fields only.
   concatenated along `trajectory` are identical to a single run. Each
   process reads the velocity of the member.
 MPI (one launcher for all processes) and GPUs are planned (later steps).
+`examples/slurm/` launches one process per member with `srun`.
+
+### Choosing the number of threads
+
+Threads share the particle loop of each time step (and the conversion of
+CROCO ω records); reading the records is done by one thread per process.
+
+- Never use more threads than the cores reserved for the process:
+  `julia -t N` with N = `--cpus-per-task`. Avoid `-t auto` on large nodes:
+  it starts one thread per hardware thread of the node. On Adastra (GENOA
+  node, 384 hardware threads, Julia 1.10), the CROCO example with 20
+  particles took 165 s per member with `-t auto` (384 threads) and 5.6 s
+  with `-t 1` (most likely the cost of starting and synchronising all
+  the threads at every time step; not profiled).
+- Members first: one process per member with 1 thread uses the cores
+  best, since each process also reads its own fields in parallel with the
+  others.
+- Add threads per member (`--cpus-per-task` > 1) when cores remain after
+  one per member, or when memory limits the number of processes per node,
+  and only with many particles: one particle costs about 0.5–1 µs per RK4
+  step and per core, so threads pay off from about 10⁴ particles per
+  thread.
+- Check with the timing line: threads only reduce *stepping*. If
+  *reading* dominates, more threads do not help (Adastra, 5000 particles,
+  10 days: 7.1 s with 1 thread, 5.5 s with 8).
 
 ## Example
 

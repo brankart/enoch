@@ -10,6 +10,10 @@
 
 abstract type AbstractRecordSource end
 
+# Sources reading files may keep them open between records; `close` releases
+# them (a closed source reopens its files when a record is requested).
+Base.close(::AbstractRecordSource) = nothing
+
 """
     ArrayRecords(data, times)
 
@@ -68,6 +72,7 @@ struct ScaledRecords{S <: AbstractRecordSource} <: AbstractRecordSource
     end
 end
 
+Base.close(s::ScaledRecords) = close(s.source)
 record_times(s::ScaledRecords) = record_times(s.source)
 record_size(s::ScaledRecords) = record_size(s.source)
 function load_record!(dest, s::ScaledRecords, n)

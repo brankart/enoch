@@ -102,7 +102,8 @@ julia -t auto bin/enoch.jl advect advect.toml --member 3 --part 1/4
 ```
 
 See `examples/vortex_ensemble/` (analytic fields), `examples/nemo_med12/`
-(NEMO MED12 ensemble) and `examples/croco_swio/` (CROCO SWIO ensemble) for
+(NEMO MED12 ensemble), `examples/croco_swio/` (CROCO SWIO ensemble) and
+`examples/slurm/` (one process per member with Slurm) for
 complete runs, and
 `validation/axisymmetric_vortex/` for accuracy checks.
 

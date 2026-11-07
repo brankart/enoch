@@ -52,6 +52,18 @@ end
         dest = zeros(grid0.nx, grid0.ny, grid0.nz)
         load_record!(dest, src, 4)
         @test dest == vortex_field(vortex, grid0, :u)
+        # The file of the last record stays open; reading a record of another
+        # file switches to it; after `close`, records are read again normally.
+        @test src.open_file.file == src.file_index[4] && src.open_file.dataset !== nothing
+        load_record!(dest, src, 1)
+        @test src.open_file.file == src.file_index[1] != src.file_index[4]
+        close(src)
+        @test src.open_file.file == 0 && src.open_file.dataset === nothing
+        load_record!(dest, src, 4)
+        @test dest == vortex_field(vortex, grid0, :u)
+        close(src)
+        @test Enoch.load_all_records(src).data[:, :, :, 4] == vortex_field(vortex, grid0, :u)
+        @test src.open_file.dataset === nothing                                # closed after reading all
         @test_throws ArgumentError NetCDFRecords(files, "vo")
         @test_throws ArgumentError NetCDFRecords(reverse(files), "uo")        # times decrease
 
@@ -170,6 +182,21 @@ end
             full = NCDataset(d -> d["lon"].var[:, :], "out/traj_B_m02.nc")
             joined = reduce(hcat, [NCDataset(d -> d["lon"].var[:, :], f) for f in parts])
             @test isequal(full, joined)
+            # Verbose output: preparation time, then the timing breakdown per label.
+            raw["output"]["directory"] = "out_verbose"
+            raw["output"]["progress_interval_s"] = 1e-9                       # a progress line every step
+            log = mktemp() do path, io
+                redirect_stdout(io) do
+                    run_advection(validate_parameters(raw, "advect"); members = [1])
+                end
+                close(io)
+                read(path, String)
+            end
+            @test occursin(r"member 1: input fields prepared in [0-9.]+ s \(load = \"all\"\)", log)
+            @test occursin(r"member 1, label A: 200 particles, \d+ threads, [0-9.]+ s \(reading [0-9.]+ s, stepping [0-9.]+ s, output [0-9.]+ s\) -> out_verbose/traj_A_m01.nc", log)
+            @test occursin("  member 1, label B: step 95/96, day 1.98 of 2.0: ", log)
+            @test isequal(NCDataset(d -> d["lon"].var[:, :], "out_all/traj_A_m01.nc"),
+                          NCDataset(d -> d["lon"].var[:, :], "out_verbose/traj_A_m01.nc"))
             @test_throws ArgumentError run_advection(params; members = [3], verbose = false)
             @test_throws ArgumentError run_advection(params; verbose = false)     # files exist
 

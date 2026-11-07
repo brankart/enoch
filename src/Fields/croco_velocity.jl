@@ -23,6 +23,7 @@ struct PaddedRecords{S <: AbstractRecordSource} <: AbstractRecordSource
     size3 :: NTuple{3, Int}
 end
 
+Base.close(s::PaddedRecords) = close(s.source)
 record_times(s::PaddedRecords) = record_times(s.source)
 record_size(s::PaddedRecords) = s.size3
 function load_record!(dest, s::PaddedRecords, n)
@@ -53,6 +54,7 @@ struct CrocoOmegaRecords{S1 <: AbstractRecordSource, S2 <: AbstractRecordSource}
     end
 end
 
+Base.close(s::CrocoOmegaRecords) = (close(s.omega); close(s.zeta))
 record_times(s::CrocoOmegaRecords) = record_times(s.omega)
 record_size(s::CrocoOmegaRecords) = record_size(s.omega)
 function load_record!(dest, s::CrocoOmegaRecords, n)
@@ -113,6 +115,8 @@ function ensure_window!(vel::CrocoVelocity, ta, tb)
     foreach(w -> ensure_window!(w, ta, tb), (vel.u, vel.v, vel.w, vel.zeta))
     return vel
 end
+
+windows(vel::CrocoVelocity) = (vel.u, vel.v, vel.w, vel.zeta)
 
 covers_time(vel::CrocoVelocity, t) = all(w -> covers_time(w, t), (vel.u, vel.v, vel.w, vel.zeta))
 

@@ -17,6 +17,7 @@ mutable struct FieldWindow{S <: AbstractRecordSource}
     data :: Array{Float64, 4}         # (nx, ny, nz, nslots)
     slot_record :: Vector{Int}        # record index held by each slot
     loads :: Int                      # number of records loaded so far (diagnostic)
+    load_seconds :: Float64           # wall-clock time spent loading records [s] (diagnostic)
 end
 
 """
@@ -31,7 +32,7 @@ function FieldWindow(source::AbstractRecordSource; nslots = 3)
     nslots >= 1 && (length(times) == 1 || nslots >= 2) ||
         throw(ArgumentError("a time-dependent field needs nslots ≥ 2"))
     data = zeros(record_size(source)..., nslots)
-    return FieldWindow(source, times, data, zeros(Int, nslots), 0)
+    return FieldWindow(source, times, data, zeros(Int, nslots), 0, 0.0)
 end
 
 is_steady(w::FieldWindow) = length(w.times) == 1
@@ -80,11 +81,27 @@ function ensure_window!(w::FieldWindow, ta, tb)
 end
 
 function load_into_slot!(w::FieldWindow, slot, n)
-    load_record!(view(w.data, :, :, :, slot), w.source, n)
+    w.load_seconds += @elapsed load_record!(view(w.data, :, :, :, slot), w.source, n)
     w.slot_record[slot] = n
     w.loads += 1
     return w
 end
+
+"""
+    close(w::FieldWindow)
+
+Close the files of the record source (they are reopened if needed).
+"""
+Base.close(w::FieldWindow) = close(w.source)
+
+# Diagnostics and file handling of objects holding windows (velocities,
+# tracer samplers), through their `windows(x)` method.
+"""Wall-clock time [s] spent loading records (window, or all windows of a velocity or tracer sampler)."""
+load_seconds(w::FieldWindow) = w.load_seconds
+load_seconds(x) = sum(load_seconds, windows(x); init = 0.0)
+
+"""Close the files read by all windows of a velocity or tracer sampler."""
+close_files(x) = foreach(close, windows(x))
 
 """
     time_weights(w, t) -> (slot0, slot1, a)

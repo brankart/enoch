@@ -31,6 +31,7 @@ function TracerSampler(grid::CGrid, names, sources; nslots = 2,
 end
 
 ntracers(s::TracerSampler) = length(s.names)
+windows(s::TracerSampler) = s.windows
 
 """
     sample!(sampler, particles, t) -> sampler.values
