@@ -35,6 +35,15 @@ cd enoch
 julia --project=. -e 'using Pkg; Pkg.instantiate()'
 ```
 
+Package versions: `Manifest-v1.13.toml` records the exact versions used for
+development and testing; Julia 1.13 uses it automatically. Any other Julia
+version (e.g. 1.10 on a cluster) ignores it and `Pkg.instantiate()` resolves
+a fresh `Manifest.toml` within the bounds of `[compat]` in `Project.toml`
+(that file is git-ignored). Packages are downloaded once, so run the command
+on a machine with internet access; on clusters with a small home quota, set
+`JULIA_DEPOT_PATH` (e.g. to a work directory) before installing, and in job
+scripts.
+
 Julia can be installed with juliaup: `curl -fsSL https://install.julialang.org | sh`.
 
 Visualization environment (optional):

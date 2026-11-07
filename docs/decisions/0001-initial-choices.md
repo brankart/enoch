@@ -14,4 +14,4 @@ otherwise proposed.
 | Test fields written in NEMO-like layout (mesh_mask + grid_U/V/W/T, NEMO staggering and mask definitions) | The future NEMO reader is tested on the analytic case | proposed |
 | Land border (outer T row) by default in the test case, fields 0 on land | Mimics closed NEMO regional domains and model output | proposed |
 | Existing output files are never overwritten unless `overwrite = true` | Protect results | proposed |
-| Manifest.toml committed | Reproducible package versions | proposed |
+| Manifest committed as `Manifest-v1.13.toml` (renamed from Manifest.toml) | Reproducible package versions with the development Julia; other Julia versions resolve their own manifest (a 1.13 manifest breaks Julia 1.10: Zstd_jll is a stdlib from 1.12 on, so 1.10 does not install it) | accepted |
