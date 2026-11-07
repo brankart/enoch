@@ -46,6 +46,33 @@ scripts.
 
 Julia can be installed with juliaup: `curl -fsSL https://install.julialang.org | sh`.
 
+### Installation on HPC clusters
+
+Installation checked on Adastra (CINES, HPE Cray) with the site module of
+Julia 1.10.0.
+
+```sh
+module purge                                  # start from a clean environment
+module load julia
+export JULIA_DEPOT_PATH=$WORKDIR/julia_depot  # optional: packages outside a small home quota
+cd enoch
+julia --project=. -e 'using Pkg; Pkg.instantiate(); Pkg.test()'
+```
+
+- Run the installation on a login node with internet access; compute nodes
+  then use the installed packages.
+- Start every job script with the same `module purge`, `module load julia`
+  and `JULIA_DEPOT_PATH` lines.
+- Symptom of a polluted environment: precompilation of OpenSSL_jll,
+  HDF5_jll, NetCDF_jll and NCDatasets fails with
+  `/lib64/libcrypto.so.3: version 'OPENSSL_3.3.0' not found`. Modules loaded
+  before Julia make the older system OpenSSL library be used instead of the
+  one shipped with the Julia packages; `module purge` before
+  `module load julia` fixes it.
+- If the site Julia cannot be used, the official binaries (juliaup, or the
+  tarball from julialang.org unpacked in a work directory) are
+  self-contained.
+
 Visualization environment (optional):
 
 ```sh
