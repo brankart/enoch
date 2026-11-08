@@ -29,6 +29,31 @@ duration: with yearly files (366 daily records of 10.8 M points, 87 MB
 each in memory) this is about 32 GB per 3-D variable. Keep the default
 `load = "progressive"` for model output files.
 
+`[input] storage = "float32"` holds the records in Float32 (half the
+memory: 44 MB per record of 10.8 M points instead of 87 MB). Values read
+from Float32 files (the usual model output) are kept exactly; fields
+converted when loaded (velocities divided by the scale factors, CROCO
+ω/(∂z/∂κ)) and packed or Float64 inputs are rounded to Float32 (relative
+error ≤ 6·10⁻⁸). Interpolation and time stepping stay in Float64. Effect
+measured on the CROCO SWIO example (9 days, 2 × 6000 particles): positions
+differ from the Float64 run by at most 6·10⁻⁷ degree and depths by
+7·10⁻⁵ m, with the same particle statuses. Default: `"float64"`.
+
+**Background reading** (`[input] prefetch = true`, default): while the
+particles are advected, the next record of every field (velocity and
+tracers, up to the end of the run) is read in a separate task, and the
+time step that needs it only waits if it is not finished yet. Results are
+bit-identical. It requires one *interactive* Julia thread to do the reading
+(`julia -t N,1`: N threads for the particles plus one for reading);
+without it, reading stays in the foreground (it would otherwise take a
+thread from the particle loop). The window holds one more record per
+field. File reading is serialised (the NetCDF/HDF5 libraries are not
+thread-safe). Measured on the Mac (CROCO SWIO, member 2, 9 days, 3
+threads): 6000 particles 1.40 s → 0.99 s, 60 000 particles 5.91 s →
+5.38 s. The reading thread and the particle threads share the memory
+bandwidth and caches, so stepping can slow down a little while a record is
+read.
+
 Input files: each field keeps the file of its last record open (no
 reopening for every record; about 10 % less reading time on a local disk)
 and closes it when the next record is in another file of the sequence and
@@ -37,15 +62,18 @@ at the end of the member.
 ## Output on the terminal (timing)
 
 ```
-member 1: input fields prepared in 0.3 s (load = "progressive")
+member 1: input fields prepared in 0.3 s (load = "progressive", storage = "float64", background reading on)
   member 1, label sites: step 218/432, day 4.54 of 9.0: 4.42 s (reading 2.2 s, stepping 1.65 s, output 0.57 s)
 member 1, label sites: 6000 particles, 1 threads, 6.32 s (reading 2.95 s, stepping 2.34 s, output 1.03 s) -> ...
 ```
 
 - *prepared*: opening the files (and, with `load = "all"`, reading every
   record) before the run.
-- *reading*: records loaded during the run by the velocity and tracer
-  windows, including their conversion to the grid units (CROCO: ω/(∂z/∂κ)).
+- *reading*: time the run waited for records of the velocity and tracer
+  windows, including their conversion to the grid units (CROCO:
+  ω/(∂z/∂κ)). With background reading, only the part that was not hidden.
+- *hidden reading* (with background reading only): reading done while the
+  particles were advected.
 - *output*: tracer sampling and writing of the trajectory file.
 - *stepping*: the rest: time stepping, boundaries, diffusion, and the
   compilation of the code during the first label of a process (a few
@@ -80,7 +108,8 @@ Threads share the particle loop of each time step (and the conversion of
 CROCO ω records); reading the records is done by one thread per process.
 
 - Never use more threads than the cores reserved for the process:
-  `julia -t N` with N = `--cpus-per-task`. Avoid `-t auto` on large nodes:
+  `julia -t N` with N = `--cpus-per-task`, or `julia -t N-1,1` to keep one
+  of them for background reading. Avoid `-t auto` on large nodes:
   it starts one thread per hardware thread of the node. On Adastra (GENOA
   node, 384 hardware threads, Julia 1.10), the CROCO example with 20
   particles took 165 s per member with `-t auto` (384 threads) and 5.6 s

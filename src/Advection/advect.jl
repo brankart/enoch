@@ -56,9 +56,22 @@ function advect!(particles::Particles, velocity, grid::CGrid;
     ensure_window!(velocity, t_start, t_start + (nsteps > 0 ? dt : 0.0))
     release!(particles, grid, velocity, t_start, dt)
     callback === nothing || callback(particles, t_start, 0)
+    time_loop() = run_steps!(stepper, particles, velocity, grid, boundaries, diffusion, three_d,
+                             t_start, dt, nsteps, callback)
+    # With background reading, the time loop runs in a task of the default
+    # thread pool, so that the interactive thread (where the calling task
+    # usually runs) is free for the reading tasks.
+    any(w -> w.prefetch, windows(velocity)) ? run_on_default_pool(time_loop) : time_loop()
+    return particles
+end
+
+function run_steps!(stepper, particles, velocity, grid, boundaries, diffusion, three_d,
+                    t_start, dt, nsteps, callback)
     for n in 0:nsteps-1
         t = t_start + n * dt
         ensure_window!(velocity, t, t + dt)
+        # Background reading (windows with prefetch): next record of the run.
+        n + 1 < nsteps && prefetch!(velocity, t + dt, t_start + nsteps * dt)
         t_next = t_start + (n + 1) * dt
         step_particles!(stepper, particles, velocity, grid, boundaries, diffusion, three_d,
                         n + 1, t, dt, t_next)
@@ -68,6 +81,16 @@ function advect!(particles::Particles, velocity, grid::CGrid;
         callback === nothing || callback(particles, t_next, n + 1)
     end
     return particles
+end
+
+"""Run `f()` in a task of the default thread pool and return its result (errors rethrown as such)."""
+function run_on_default_pool(f)
+    task = Threads.@spawn :default f()
+    try
+        return fetch(task)
+    catch e
+        e isa TaskFailedException ? throw(e.task.exception) : rethrow()
+    end
 end
 
 release_tolerance(dt) = 1e-6 * abs(dt)

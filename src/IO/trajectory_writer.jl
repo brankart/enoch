@@ -131,7 +131,9 @@ function record!(w::TrajectoryWriter{T}, p::Particles, t, tracer_values = ()) wh
     return w
 end
 
-function flush_buffer!(w::TrajectoryWriter)
+flush_buffer!(w::TrajectoryWriter) = with_netcdf_lock(() -> write_buffer!(w))
+
+function write_buffer!(w::TrajectoryWriter)
     nb = w.nbuffered
     nb == 0 && return w
     obs = w.first_obs:(w.first_obs + nb - 1)
@@ -152,7 +154,10 @@ end
 
 Write the remaining observations and the final per-trajectory variables.
 """
-function close_trajectory_file!(w::TrajectoryWriter, p::Particles)
+close_trajectory_file!(w::TrajectoryWriter, p::Particles) =
+    with_netcdf_lock(() -> write_final!(w, p))
+
+function write_final!(w::TrajectoryWriter, p::Particles)
     try
         flush_buffer!(w)
         ds = w.ds

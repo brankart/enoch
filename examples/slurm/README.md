@@ -3,7 +3,7 @@
 `advect_members.sbatch` starts N Slurm tasks with one `srun`; every task
 runs the same command
 
-    julia -t <cpus-per-task> bin/enoch.jl advect advect.toml --distribute [--parts P]
+    julia -t <threads> bin/enoch.jl advect advect.toml --distribute [--parts P]
 
 and EnOCH shares the work among the tasks:
 
@@ -47,6 +47,10 @@ and EnOCH shares the work among the tasks:
 - **Memory:** each task holds the velocity window of its member (about
   3.3 GB for the CROCO SWIO example, half with `[input] storage =
   "float32"`). Check that the tasks per node × this fits in the node memory.
+- **Background reading:** with 2 cores or more per task, the script
+  starts Julia with `-t c-1,1`: one interactive thread reads the next
+  records while the others advect the particles (`[input] prefetch`,
+  default true; see "Background reading" in docs/src/running.md).
 - **Threads:** see "Choosing the number of threads" in
   [docs/src/running.md](../../docs/src/running.md). Never use more threads
   than `--cpus-per-task`.

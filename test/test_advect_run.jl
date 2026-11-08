@@ -170,6 +170,33 @@ end
                 @test isequal(NCDataset(d -> d["lon"].var[:, :], joinpath("out", f)),
                               NCDataset(d -> d["lon"].var[:, :], joinpath("out_all", f)))
             end
+            # Without background reading: identical files (background reading is
+            # used when the tests run with an interactive thread, julia -t N,1).
+            raw["input"] = Dict{String, Any}(raw["input"])
+            raw["input"]["load"] = "progressive"
+            raw["input"]["prefetch"] = false
+            raw["output"]["directory"] = "out_noprefetch"
+            run_advection(validate_parameters(raw, "advect"); verbose = false)
+            for f in ("traj_A_m01.nc", "traj_B_m02.nc")
+                @test isequal(NCDataset(d -> d["lon"].var[:, :], joinpath("out", f)),
+                              NCDataset(d -> d["lon"].var[:, :], joinpath("out_noprefetch", f)))
+            end
+            # Float32 storage: the Float64 vortex files are rounded to Float32;
+            # trajectories differ from the Float64 run at round-off level only.
+            raw["input"]["prefetch"] = true
+            raw["input"]["storage"] = "float32"
+            raw["output"]["directory"] = "out_f32"
+            run_advection(validate_parameters(raw, "advect"); verbose = false)
+            for f in ("traj_A_m01.nc", "traj_B_m02.nc")
+                l64 = NCDataset(d -> d["lon"].var[:, :], joinpath("out", f))
+                l32 = NCDataset(d -> d["lon"].var[:, :], joinpath("out_f32", f))
+                @test isequal(isnan.(l64), isnan.(l32))
+                @test 0 < maximum(abs, filter(isfinite, l64 .- l32)) < 1e-5     # degrees
+            end
+            NCDataset(d -> @test(d.attrib["input.storage"] == "float32"), "out_f32/traj_A_m01.nc")
+            raw["input"]["storage"] = "float64"
+            raw["input"]["load"] = "all"
+
             l1 = NCDataset(d -> d["lon"].var[end, :], "out/traj_A_m01.nc")
             l2 = NCDataset(d -> d["lon"].var[end, :], "out/traj_A_m02.nc")
             @test maximum(abs, filter(isfinite, l1 .- l2)) > 0.1
@@ -214,8 +241,8 @@ end
                 close(io)
                 read(path, String)
             end
-            @test occursin(r"member 1: input fields prepared in [0-9.]+ s \(load = \"all\"\)", log)
-            @test occursin(r"member 1, label A: 200 particles, \d+ threads, [0-9.]+ s \(reading [0-9.]+ s, stepping [0-9.]+ s, output [0-9.]+ s\) -> out_verbose/traj_A_m01.nc", log)
+            @test occursin(r"member 1: input fields prepared in [0-9.]+ s \(load = \"all\", storage = \"float64\", background reading (on|off)\)", log)
+            @test occursin(r"member 1, label A: 200 particles, \d+ threads, [0-9.]+ s \(reading [0-9.]+ s, stepping [0-9.]+ s, output [0-9.]+ s(; hidden reading [0-9.]+ s)?\) -> out_verbose/traj_A_m01.nc", log)
             @test occursin("  member 1, label B: step 95/96, day 1.98 of 2.0: ", log)
             @test isequal(NCDataset(d -> d["lon"].var[:, :], "out_all/traj_A_m01.nc"),
                           NCDataset(d -> d["lon"].var[:, :], "out_verbose/traj_A_m01.nc"))

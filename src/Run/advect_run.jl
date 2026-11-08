@@ -39,6 +39,12 @@ const ADVECT_SCHEMA = ParameterSchema(
                           description = "croco only: file with the s-coordinate parameters (default: first w file of the first member)"),
             ParameterSpec("load", String, "progressive"; allowed = ["all", "progressive"],
                           description = "read velocity and tracer records progressively in time, or all at start"),
+            ParameterSpec("storage", String, "float64"; allowed = ["float64", "float32"],
+                          description = "floating-point type of the records held in memory (float32: half the memory; " *
+                                        "exact for float32 files, computations stay float64)"),
+            ParameterSpec("prefetch", Bool, true;
+                          description = "read the next records in the background during the advection " *
+                                        "(only when Julia has an interactive thread: julia -t N,1)"),
         ],
         "ensemble" => [
             ParameterSpec("members", Vector{Int}, [1]; bounds = (0, 10^9),
@@ -114,9 +120,11 @@ function member_velocity(params, grid::CrocoGrid, member)
     all(record_times(s) == record_times(sources[1]) for s in sources) ||
         throw(ArgumentError("velocity files of member $member have different time records"))
     times = record_times(sources[1])
-    inp["load"] == "all" && (sources = map(load_all_records, sources))
-    nslots = required_slots(times, params["advection"]["timestep_s"])
-    velocity = CrocoVelocity(grid, sources...; nslots, interpolation = params["advection"]["interpolation"])
+    eltype, prefetch = storage_type(inp), uses_prefetch(inp)
+    inp["load"] == "all" && (sources = map(s -> load_all_records(s; eltype), sources))
+    nslots = required_slots(times, params["advection"]["timestep_s"]) + prefetch
+    velocity = CrocoVelocity(grid, sources...; nslots, interpolation = params["advection"]["interpolation"],
+                             eltype, prefetch)
     return velocity, origins[1]
 end
 
@@ -143,12 +151,11 @@ function member_velocity(params, grid, member)
     all(record_times(s) == record_times(sources[1]) for s in sources) ||
         throw(ArgumentError("u, v, w files of member $member have different time records"))
     times = record_times(sources[1])
-    if inp["load"] == "all"
-        sources = map(load_all_records, sources)
-    end
-    nslots = required_slots(times, params["advection"]["timestep_s"])
+    eltype, prefetch = storage_type(inp), uses_prefetch(inp)
+    inp["load"] == "all" && (sources = map(s -> load_all_records(s; eltype), sources))
+    nslots = required_slots(times, params["advection"]["timestep_s"]) + prefetch
     velocity = GriddedVelocity(grid, sources...; nslots,
-                               interpolation = params["advection"]["interpolation"])
+                               interpolation = params["advection"]["interpolation"], eltype, prefetch)
     return velocity, origins[1]
 end
 
@@ -167,9 +174,20 @@ function member_tracers(params, grid, member, origin)
         s
     end
     attributes = [s.attributes for s in sources]
-    inp["load"] == "all" && (sources = map(load_all_records, sources))
-    return TracerSampler(grid, tr["names"], sources; attributes)
+    eltype = storage_type(inp)
+    inp["load"] == "all" && (sources = map(s -> load_all_records(s; eltype), sources))
+    return TracerSampler(grid, tr["names"], sources; attributes, eltype, prefetch = uses_prefetch(inp))
 end
+
+"""Storage type of the records from `[input] storage`."""
+storage_type(inp) = inp["storage"] == "float32" ? Float32 : Float64
+
+"""
+Whether records are read in the background: `[input] prefetch` and an
+interactive Julia thread to run the reading (`julia -t N,1`). Without it,
+the reading would take a thread from the particle loop, so it is not used.
+"""
+uses_prefetch(inp) = inp["prefetch"] && Threads.nthreads(:interactive) > 0
 
 """
     part_range(n, part, nparts) -> UnitRange
@@ -289,7 +307,8 @@ function run_advection(params; members = nothing, part = 1, nparts = 1, task = n
             tracers = member_tracers(params, grid, member, origin)
         end
         verbose && (println("member $member: input fields prepared in $(seconds_string(prepare_s)) ",
-                            "(load = \"$(inp["load"])\")"); flush(stdout))
+                            "(load = \"$(inp["load"])\", storage = \"$(inp["storage"])\", background reading ",
+                            uses_prefetch(inp) ? "on" : "off", ")"); flush(stdout))
         try
             for part in (k for (m, k) in units if m == member), label in params["particles"]["labels"]
                 name = "member $member" * (nparts > 1 ? ", part $part/$nparts" : "") * ", label $label"
@@ -313,9 +332,14 @@ function run_advection(params; members = nothing, part = 1, nparts = 1, task = n
                 timer = RunTimer(velocity, tracers)
                 progress_s = params["output"]["progress_interval_s"]
                 nsteps = round(Int, adv["duration_s"] / adv["timestep_s"])
+                sign = adv["direction"] == "forward" ? 1 : -1
+                dt_out = sign * every * adv["timestep_s"]
+                t_last = adv["start_time_s"] + sign * adv["duration_s"]
                 function output(p, t, n)
                     timer.output_s += @elapsed (n % every == 0 &&
                         record!(writer, p, t, ntracers(tracers) == 0 ? () : sample!(tracers, p, t)))
+                    # Background reading of the tracer records of the next output.
+                    n % every == 0 && n < nsteps && prefetch!(tracers, t + dt_out, t_last)
                     if verbose && progress_s > 0 && 0 < n < nsteps && time() - timer.last_print >= progress_s
                         timer.last_print = time()
                         println("  $name: step $n/$nsteps, ",
@@ -349,36 +373,43 @@ function run_advection(params; members = nothing, part = 1, nparts = 1, task = n
 end
 
 # Wall-clock breakdown of the advection of one label:
-#   reading  = records loaded by the velocity and tracer windows during the run
-#              (file reading and conversion to the grid units);
+#   reading  = time the run waited for records of the velocity and tracer
+#              windows (file reading and conversion to the grid units; with
+#              background reading, only the part not hidden by stepping);
 #   output   = tracer sampling and writing of the trajectory file, excluding
 #              the tracer records read meanwhile (counted in reading);
 #   stepping = the rest (time stepping of the particles, boundaries,
 #              diffusion; also the compilation of the code in the first run
-#              of a process).
+#              of a process);
+#   hidden   = reading done in the background while the run went on (shown
+#              only when background reading is used).
 mutable struct RunTimer{V, T}
     velocity :: V
     tracers :: T
     start :: Float64           # time() at creation
-    velocity_read0 :: Float64  # load_seconds of the windows at creation
-    tracer_read0 :: Float64
+    wait0 :: Float64           # wait_seconds of all windows at creation
+    load0 :: Float64           # load_seconds of all windows at creation
+    tracer_wait0 :: Float64    # wait_seconds of the tracer windows at creation
     output_s :: Float64        # time in the output callback, including tracer reading
     last_print :: Float64
 end
 
 function RunTimer(velocity, tracers)
     now = time()
-    return RunTimer(velocity, tracers, now, load_seconds(velocity), load_seconds(tracers), 0.0, now)
+    return RunTimer(velocity, tracers, now, wait_seconds(velocity) + wait_seconds(tracers),
+                    load_seconds(velocity) + load_seconds(tracers), wait_seconds(tracers), 0.0, now)
 end
 
 function timing_string(r::RunTimer)
     total = time() - r.start
-    read_velocity = load_seconds(r.velocity) - r.velocity_read0
-    read_tracers = load_seconds(r.tracers) - r.tracer_read0
-    output = max(r.output_s - read_tracers, 0.0)
-    stepping = max(total - read_velocity - read_tracers - output, 0.0)
-    return "$(seconds_string(total)) (reading $(seconds_string(read_velocity + read_tracers)), " *
-           "stepping $(seconds_string(stepping)), output $(seconds_string(output)))"
+    waited = wait_seconds(r.velocity) + wait_seconds(r.tracers) - r.wait0
+    loaded = load_seconds(r.velocity) + load_seconds(r.tracers) - r.load0
+    output = max(r.output_s - (wait_seconds(r.tracers) - r.tracer_wait0), 0.0)
+    stepping = max(total - waited - output, 0.0)
+    hidden = loaded - waited
+    return "$(seconds_string(total)) (reading $(seconds_string(waited)), " *
+           "stepping $(seconds_string(stepping)), output $(seconds_string(output))" *
+           (hidden > 0 ? "; hidden reading $(seconds_string(hidden)))" : ")")
 end
 
 seconds_string(s) = s < 100 ? "$(round(s; digits = 2)) s" : "$(round(s; digits = 1)) s"

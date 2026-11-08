@@ -15,17 +15,22 @@ struct TracerSampler{G, W}
 end
 
 """
-    TracerSampler(grid, names, sources; nslots = 2, attributes)
+    TracerSampler(grid, names, sources; nslots = 2, attributes, eltype = Float64,
+                  prefetch = false)
+
+With `prefetch`, the windows get one more slot, for the record loaded in
+the background (see `prefetch!`).
 """
 function TracerSampler(grid::CGrid, names, sources; nslots = 2,
-                       attributes = [Dict{String, Any}() for _ in names])
+                       attributes = [Dict{String, Any}() for _ in names], eltype = Float64,
+                       prefetch = false)
     length(names) == length(sources) == length(attributes) ||
         throw(DimensionMismatch("one source and one attribute set per tracer"))
     for (name, s) in zip(names, sources)
         record_size(s) == (grid.nx, grid.ny, grid.nz) ||
             throw(DimensionMismatch("tracer $name has size $(record_size(s)), grid is $((grid.nx, grid.ny, grid.nz))"))
     end
-    windows = [FieldWindow(s; nslots) for s in sources]
+    windows = [FieldWindow(s; nslots = nslots + prefetch, eltype, prefetch) for s in sources]
     return TracerSampler(grid, collect(String, names), windows, collect(attributes),
                          [Float64[] for _ in names])
 end

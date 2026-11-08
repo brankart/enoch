@@ -50,6 +50,14 @@ function expand_file_pattern(pattern::AbstractString)
     return [isempty(dir) ? n : joinpath(dir, n) for n in names]
 end
 
+# Lock serialising all NetCDF/HDF5 calls made while records may be read in
+# the background (src/Fields/field_window.jl): the libraries are not
+# thread-safe, even for different files.
+const NETCDF_LOCK = ReentrantLock()
+
+"""Run `f()` holding NETCDF_LOCK."""
+with_netcdf_lock(f) = lock(f, NETCDF_LOCK)
+
 # File currently open for reading records (kept open between records, so that
 # reading a record does not reopen the file; replaced when the next record is
 # in another file of the sequence; released by `close`).
@@ -119,13 +127,17 @@ record_times(s::NetCDFRecords) = s.times
 record_size(s::NetCDFRecords) = s.size3
 
 function Base.close(s::NetCDFRecords)
-    h = s.open_file
-    h.dataset === nothing || close(h.dataset)
-    h.file, h.dataset, h.variable = 0, nothing, nothing
+    with_netcdf_lock() do
+        h = s.open_file
+        h.dataset === nothing || close(h.dataset)
+        h.file, h.dataset, h.variable = 0, nothing, nothing
+    end
     return nothing
 end
 
-function load_record!(dest, s::NetCDFRecords, n)
+load_record!(dest, s::NetCDFRecords, n) = with_netcdf_lock(() -> read_netcdf_record!(dest, s, n))
+
+function read_netcdf_record!(dest, s::NetCDFRecords, n)
     h = s.open_file
     if h.file != s.file_index[n]
         close(s)
@@ -134,18 +146,18 @@ function load_record!(dest, s::NetCDFRecords, n)
     end
     v = h.variable
     values = ndims(v) == 4 ? v[:, :, :, s.local_index[n]] : v[:, :, s.local_index[n]]
-    dest .= reshape(nonfinite_to_zero.(values), size(dest))
+    dest .= nonfinite_to_zero.(reshape(values, size(dest)))       # fused: no temporary array
     return dest
 end
 
 """
-    load_all_records(source) -> ArrayRecords
+    load_all_records(source; eltype = Float64) -> ArrayRecords
 
-Read every record of `source` into memory.
+Read every record of `source` into memory, stored as `eltype`.
 """
-function load_all_records(s::AbstractRecordSource)
+function load_all_records(s::AbstractRecordSource; eltype = Float64)
     times = record_times(s)
-    data = zeros(record_size(s)..., length(times))
+    data = zeros(eltype, record_size(s)..., length(times))
     for n in eachindex(times)
         load_record!(view(data, :, :, :, n), s, n)
     end

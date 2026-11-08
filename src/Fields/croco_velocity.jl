@@ -88,13 +88,13 @@ end
 
 """
     CrocoVelocity(grid, u_source, v_source, omega_source, zeta_source; nslots = 3,
-                  interpolation = "linear")
+                  interpolation = "linear", eltype = Float64, prefetch = false)
 
 Sources as read from CROCO files: u (nx − 1, ny, N), v (nx, ny − 1, N),
 omega (nx, ny, N + 1), zeta (nx, ny, 1).
 """
 function CrocoVelocity(grid::CrocoGrid, u_source, v_source, omega_source, zeta_source;
-                       nslots = 3, interpolation = "linear")
+                       nslots = 3, interpolation = "linear", eltype = Float64, prefetch = false)
     nx, ny, N = grid.nx, grid.ny, grid.nz
     record_size(u_source) == (nx - 1, ny, N) ||
         throw(DimensionMismatch("u records must have size $((nx - 1, ny, N))"))
@@ -107,8 +107,9 @@ function CrocoVelocity(grid::CrocoGrid, u_source, v_source, omega_source, zeta_s
     u = ScaledRecords(PaddedRecords(u_source, (nx, ny, N)), fu)
     v = ScaledRecords(PaddedRecords(v_source, (nx, ny, N)), fv)
     w = CrocoOmegaRecords(omega_source, zeta_source, grid)
-    return CrocoVelocity(grid, FieldWindow(u; nslots), FieldWindow(v; nslots), FieldWindow(w; nslots),
-                         FieldWindow(zeta_source; nslots), interpolation_scheme(interpolation))
+    window(s) = FieldWindow(s; nslots, eltype, prefetch)
+    return CrocoVelocity(grid, window(u), window(v), window(w), window(zeta_source),
+                         interpolation_scheme(interpolation))
 end
 
 function ensure_window!(vel::CrocoVelocity, ta, tb)

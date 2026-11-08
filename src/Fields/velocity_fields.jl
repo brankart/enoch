@@ -10,12 +10,14 @@
 
 """
     GriddedVelocity(grid, u_source, v_source, w_source; nslots = 3,
-                    interpolation = "linear")
+                    interpolation = "linear", eltype = Float64, prefetch = false)
 
 Velocity given on the C-grid `grid`: u at U points, v at V points, both on T
 levels; w at W levels (top faces of cells), with w = 0 assumed at the bottom
 face of the last level (`grid.depth_bottom_m`). `interpolation` names the
-spatial interpolation scheme (see `interpolation_scheme`).
+spatial interpolation scheme (see `interpolation_scheme`); `eltype` and
+`prefetch`: storage type and background reading of the time windows (see
+`FieldWindow`).
 """
 struct GriddedVelocity{G, U, V, W, I}
     grid :: G
@@ -27,15 +29,16 @@ end
 
 function GriddedVelocity(grid::CGrid, u_source::AbstractRecordSource,
                          v_source::AbstractRecordSource, w_source::AbstractRecordSource;
-                         nslots = 3, interpolation = "linear")
+                         nslots = 3, interpolation = "linear", eltype = Float64, prefetch = false)
     expected = (grid.nx, grid.ny, grid.nz)
     for (name, s) in (("u", u_source), ("v", v_source), ("w", w_source))
         record_size(s) == expected ||
             throw(DimensionMismatch("$name records have size $(record_size(s)), grid is $expected"))
     end
     u_source, v_source, w_source = grid_velocity_sources(grid, u_source, v_source, w_source)
-    return GriddedVelocity(grid, FieldWindow(u_source; nslots), FieldWindow(v_source; nslots),
-                           FieldWindow(w_source; nslots), interpolation_scheme(interpolation))
+    window(s) = FieldWindow(s; nslots, eltype, prefetch)
+    return GriddedVelocity(grid, window(u_source), window(v_source), window(w_source),
+                           interpolation_scheme(interpolation))
 end
 
 # Regular lon-lat grids: velocities in m/s, used as read.

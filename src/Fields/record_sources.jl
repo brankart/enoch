@@ -17,16 +17,18 @@ Base.close(::AbstractRecordSource) = nothing
 """
     ArrayRecords(data, times)
 
-In-memory source: `data[:, :, :, n]` is the record at time `times[n]` [s].
+In-memory source: `data[:, :, :, n]` is the record at time `times[n]` [s]
+(Float64 or Float32 values).
 """
-struct ArrayRecords <: AbstractRecordSource
-    data :: Array{Float64, 4}
+struct ArrayRecords{T <: AbstractFloat} <: AbstractRecordSource
+    data :: Array{T, 4}
     times :: Vector{Float64}
-    function ArrayRecords(data, times)
+    function ArrayRecords(data::AbstractArray{T, 4}, times) where {T}
         size(data, 4) == length(times) ||
             throw(DimensionMismatch("data has $(size(data, 4)) records, times has $(length(times))"))
         check_record_times(times)
-        return new(data, collect(Float64, times))
+        F = T in (Float32, Float64) ? T : Float64
+        return new{F}(convert(Array{F, 4}, data), collect(Float64, times))
     end
 end
 

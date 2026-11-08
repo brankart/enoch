@@ -12,7 +12,7 @@
 #SBATCH --job-name=enoch_members
 #SBATCH --nodes=1
 #SBATCH --ntasks=2                # number of tasks (e.g. = number of members × PARTS)
-#SBATCH --cpus-per-task=1         # cores (and Julia threads) per task
+#SBATCH --cpus-per-task=1         # cores per task (Julia threads, see THREADS below)
 #SBATCH --threads-per-core=1      # no hyper-threading
 #SBATCH --time=01:00:00
 #SBATCH --output=enoch_members.o%j
@@ -33,10 +33,16 @@ PARTS=1                           # parts per member (> 1: particles of a member
 # would wait for the same precompilation).
 julia --project=$ENOCH_DIR -e 'using Enoch'
 
+# Julia threads: with 2 cores or more per task, one interactive thread reads
+# the next records in the background ([input] prefetch) and the others
+# advect the particles.
+c=$SLURM_CPUS_PER_TASK
+if [ "$c" -ge 2 ]; then THREADS="$((c - 1)),1"; else THREADS=1; fi
+
 # The particle files must exist (run `enoch seed` before, once).
 # One log per task: enoch_task_<task number, from 0>.log
 date
 srun --ntasks=$SLURM_NTASKS --cpus-per-task=$SLURM_CPUS_PER_TASK --cpu-bind=cores \
      --output=enoch_task_%t.log \
-     julia -t $SLURM_CPUS_PER_TASK $ENOCH_DIR/bin/enoch.jl advect $CONFIG --distribute --parts $PARTS
+     julia -t $THREADS $ENOCH_DIR/bin/enoch.jl advect $CONFIG --distribute --parts $PARTS
 date
