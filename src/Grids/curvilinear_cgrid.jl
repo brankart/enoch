@@ -22,30 +22,34 @@
 const GridPoints = NamedTuple{(:t, :u, :v, :f), NTuple{4, Matrix{Float64}}}
 
 """Lookup table giving a starting T point for any (lon, lat)."""
-struct GridLocator
+struct GridLocator{M <: AbstractMatrix{Int32}}
     lon_ref :: Float64        # longitudes are taken in [lon_ref − 180, lon_ref + 180)
     lon0 :: Float64
     lat0 :: Float64
     dbin :: Float64
-    start_i :: Matrix{Int32}
-    start_j :: Matrix{Int32}
+    start_i :: M
+    start_j :: M
 end
 
-struct CurvilinearCGrid
+# Array fields are type parameters (CPU arrays, or GPU arrays in a device
+# copy, see src/Architectures/devices.jl); P: NamedTuple (t, u, v, f) of
+# matrices (GridPoints on the CPU).
+struct CurvilinearCGrid{P, V <: AbstractVector{Float64}, M <: AbstractMatrix{Float64},
+                        I <: AbstractArray{Int8, 3}, L <: GridLocator}
     nx :: Int
     ny :: Int
     nz :: Int
-    lon :: GridPoints              # [deg]
-    lat :: GridPoints
-    e1 :: GridPoints               # [m]
-    e2 :: GridPoints
-    depth_t_m :: Vector{Float64}
-    depth_w_m :: Vector{Float64}
+    lon :: P                       # [deg]
+    lat :: P
+    e1 :: P                        # [m]
+    e2 :: P
+    depth_t_m :: V
+    depth_w_m :: V
     depth_bottom_m :: Float64      # bottom face of the last level (1-D)
-    column_bottom_m :: Matrix{Float64}
+    column_bottom_m :: M
     earth_radius_m :: Float64      # not used by index-space advection; kept as metadata
-    tmask :: Array{Int8, 3}
-    locator :: GridLocator
+    tmask :: I
+    locator :: L
 end
 
 """
@@ -158,7 +162,7 @@ function GridLocator(lont, latt)
             push!(queue, (ci, cj))
         end
     end
-    return GridLocator(lon_ref, lon0, lat0, dbin, si, sj)
+    return GridLocator(Float64(lon_ref), Float64(lon0), Float64(lat0), Float64(dbin), si, sj)
 end
 
 # Inverse of the bilinear map of cell (i0, j0): (a, b) such that the

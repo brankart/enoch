@@ -195,6 +195,15 @@ end
             end
             NCDataset(d -> @test(d.attrib["input.storage"] == "float32"), "out_f32/traj_A_m01.nc")
             raw["input"]["storage"] = "float64"
+            # Device code path (serial reference device): identical files.
+            raw["compute"] = Dict("device" => "serial")
+            raw["output"]["directory"] = "out_serial"
+            run_advection(validate_parameters(raw, "advect"); verbose = false)
+            for f in ("traj_A_m01.nc", "traj_B_m02.nc")
+                @test isequal(NCDataset(d -> (d["lon"].var[:, :], d["depth"].var[:, :], d["status"].var[:]), joinpath("out", f)),
+                              NCDataset(d -> (d["lon"].var[:, :], d["depth"].var[:, :], d["status"].var[:]), joinpath("out_serial", f)))
+            end
+            delete!(raw, "compute")
             raw["input"]["load"] = "all"
 
             l1 = NCDataset(d -> d["lon"].var[end, :], "out/traj_A_m01.nc")

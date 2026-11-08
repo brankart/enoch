@@ -69,6 +69,12 @@ const ADVECT_SCHEMA = ParameterSchema(
             ParameterSpec("interpolation", String, "masked_linear"; allowed = ["masked_linear"],
                           description = "interpolation of tracers (ocean points only)"),
         ],
+        "compute" => [
+            ParameterSpec("device", String, "cpu"; allowed = collect(DEVICE_NAMES),
+                          description = "where particles are advected: cpu (threads), cuda or amdgpu (GPU, " *
+                                        "see docs/src/gpu.md); for tests: serial (GPU code path on one CPU thread), " *
+                                        "ka_cpu (GPU kernels on the CPU backend of KernelAbstractions)"),
+        ],
         "output" => [
             ParameterSpec("directory", String, "output"; description = "output directory"),
             ParameterSpec("prefix", String, "traj"; description = "prefix of trajectory file names"),
@@ -287,6 +293,14 @@ function run_advection(params; members = nothing, part = 1, nparts = 1, task = n
         end
         isempty(units) && return String[]
     end
+    device = device_from_name(params["compute"]["device"])
+    # invokelatest: a GPU extension may just have been loaded.
+    return Base.invokelatest(advect_units, params, units, nparts, device, verbose)
+end
+
+# Advection of the work units (member, part) of one process on `device`.
+function advect_units(params, units, nparts, device, verbose)
+    inp, adv = params["input"], params["advection"]
     every, nobs = output_every(params)
     grid = run_grid(params)
     bc = boundary_conditions(params["boundaries"])
@@ -295,7 +309,7 @@ function run_advection(params; members = nothing, part = 1, nparts = 1, task = n
               "(the well-mixed condition requires surface = \"reflect\")"
     end
     attributes = Dict{String, Any}("source" => "Enoch.jl v$(ENOCH_VERSION), enoch advect")
-    for section in ("input", "advection", "boundaries", "diffusion", "tracers", "output"),
+    for section in ("input", "advection", "boundaries", "diffusion", "tracers", "compute", "output"),
         (k, v) in params[section]
         attributes["$(section).$(k)"] = v isa AbstractVector ? join(v, ", ") : v
     end
@@ -352,7 +366,7 @@ function run_advection(params; members = nothing, part = 1, nparts = 1, task = n
                     advect!(particles, velocity, grid; advection_kwargs(adv)...,
                             duration_s = adv["duration_s"], boundaries = bc,
                             diffusion = random_walk(params["diffusion"], member, label),
-                            callback = output)
+                            callback = output, device, sync_every = every)
                 finally
                     timer.output_s += @elapsed close_trajectory_file!(writer, particles)
                 end
@@ -360,7 +374,8 @@ function run_advection(params; members = nothing, part = 1, nparts = 1, task = n
                 if verbose
                     counts = join(("$k: $v" for (k, v) in sort!(collect(status_counts(particles))) if v > 0), ", ")
                     println("$name: $(length(particles)) particles, ",
-                            "$(Threads.nthreads()) threads, ", timing_string(timer), " -> $path ($counts)")
+                            device === nothing ? "$(Threads.nthreads()) threads, " :
+                            "device $(params["compute"]["device"]), ", timing_string(timer), " -> $path ($counts)")
                     flush(stdout)
                 end
             end

@@ -33,11 +33,17 @@ const SURFACE_OPTIONS = ("auto", "clamp", "reflect")
 const BOTTOM_OPTIONS = ("lost", "reflect")
 const LOSS_OPTIONS = ("lost",)
 
+# Stored as plain values (no Symbols), so that the conditions can be passed
+# to GPU kernels. The coast and open-boundary options have a single value
+# ("lost") and are not stored.
+const SURFACE_AUTO = Int8(0)
+const SURFACE_CLAMP = Int8(1)
+const SURFACE_REFLECT = Int8(2)
+const SURFACE_CODES = Dict("auto" => SURFACE_AUTO, "clamp" => SURFACE_CLAMP, "reflect" => SURFACE_REFLECT)
+
 struct BoundaryConditions
-    surface :: Symbol
-    coast :: Symbol
-    bottom :: Symbol
-    open_boundary :: Symbol
+    surface :: Int8           # SURFACE_AUTO, SURFACE_CLAMP or SURFACE_REFLECT
+    bottom_reflect :: Bool    # bottom = "reflect" (else "lost")
 end
 
 """
@@ -53,7 +59,7 @@ function BoundaryConditions(; surface = "auto", coast = "lost", bottom = "lost",
     for (name, value) in (("coast", coast), ("open_boundary", open_boundary))
         value in LOSS_OPTIONS || throw(ArgumentError("$name boundary must be one of $LOSS_OPTIONS"))
     end
-    return BoundaryConditions(Symbol(surface), Symbol(coast), Symbol(bottom), Symbol(open_boundary))
+    return BoundaryConditions(SURFACE_CODES[surface], bottom == "reflect")
 end
 
 """
@@ -62,9 +68,8 @@ end
 Replace surface = "auto" by "reflect" (vertical diffusion) or "clamp".
 """
 function resolve_surface(bc::BoundaryConditions, vertical_diffusion::Bool)
-    bc.surface === :auto || return bc
-    return BoundaryConditions(vertical_diffusion ? :reflect : :clamp, bc.coast, bc.bottom,
-                              bc.open_boundary)
+    bc.surface == SURFACE_AUTO || return bc
+    return BoundaryConditions(vertical_diffusion ? SURFACE_REFLECT : SURFACE_CLAMP, bc.bottom_reflect)
 end
 
 """
@@ -74,7 +79,7 @@ Clamp or reflect at the surface located at depth `surface` (0 on z-level
 grids, −ζ with a free surface).
 """
 @inline apply_surface(bc::BoundaryConditions, depth, surface = 0.0) =
-    depth >= surface ? depth : (bc.surface === :reflect ? 2surface - depth : surface)
+    depth >= surface ? depth : (bc.surface == SURFACE_REFLECT ? 2surface - depth : surface)
 
 """
     apply_bottom(bc, grid, x, y, depth) -> depth
@@ -84,7 +89,7 @@ change otherwise, or when the particle is outside the grid or in a land
 column (it is then classified as lost).
 """
 @inline function apply_bottom(bc::BoundaryConditions, g, x, y, depth)
-    bc.bottom === :reflect || return depth
+    bc.bottom_reflect || return depth
     (isfinite(x) && isfinite(y) && isfinite(depth)) || return depth
     i, j, _ = tcell_index(g, x, y, 0.0)
     (1 <= i <= g.nx && 1 <= j <= g.ny) || return depth

@@ -52,6 +52,8 @@ include("Interpolation/index_search.jl")
 include("Interpolation/linear.jl")
 include("Interpolation/masked.jl")
 
+include("Architectures/devices.jl")
+
 include("Advection/coordinates.jl")
 include("Advection/timesteppers.jl")
 include("Advection/boundaries.jl")

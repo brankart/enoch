@@ -37,6 +37,7 @@ mutable struct FieldWindow{S <: AbstractRecordSource, T}
     prefetch :: Bool                  # load the next record in the background
     pending :: Union{Nothing, Tuple{Task, Int, Int}}   # background load: (task, slot, record)
     in_use :: UnitRange{Int}          # records needed by the last ensure_window! interval
+    mirror :: Any                     # nothing, or copy of the window on a device (see attach_device!)
 end
 
 """
@@ -55,7 +56,7 @@ function FieldWindow(source::AbstractRecordSource; nslots = 3, eltype = Float64,
         throw(ArgumentError("a time-dependent field needs nslots ≥ 2"))
     data = zeros(eltype, record_size(source)..., nslots)
     return FieldWindow(source, times, data, zeros(Int, nslots), 0, 0.0, 0.0,
-                       prefetch && length(times) > 1, nothing, 0:-1)
+                       prefetch && length(times) > 1, nothing, 0:-1, nothing)
 end
 
 is_steady(w::FieldWindow) = length(w.times) == 1
@@ -128,6 +129,7 @@ function load_into_slot!(w::FieldWindow, slot, n)
     w.wait_seconds += seconds
     w.slot_record[slot] = n
     w.loads += 1
+    update_mirror!(w, slot)
     return w
 end
 
@@ -174,6 +176,7 @@ function finish_prefetch!(w::FieldWindow)
     w.load_seconds += seconds
     w.slot_record[slot] = n
     w.loads += 1
+    update_mirror!(w, slot)
     return w
 end
 

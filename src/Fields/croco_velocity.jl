@@ -39,18 +39,18 @@ end
 Records of dκ/dt = ω / (∂z/∂κ) [s⁻¹] at w levels (0 on land), computed with
 the free surface of the same record.
 """
-struct CrocoOmegaRecords{S1 <: AbstractRecordSource, S2 <: AbstractRecordSource} <: AbstractRecordSource
+struct CrocoOmegaRecords{S1 <: AbstractRecordSource, S2 <: AbstractRecordSource, G <: CrocoGrid} <: AbstractRecordSource
     omega :: S1
     zeta :: S2
-    grid :: CrocoGrid
-    function CrocoOmegaRecords(omega::S1, zeta::S2, grid::CrocoGrid) where {S1, S2}
+    grid :: G
+    function CrocoOmegaRecords(omega::S1, zeta::S2, grid::G) where {S1, S2, G <: CrocoGrid}
         record_size(omega) == (grid.nx, grid.ny, grid.nz + 1) ||
             throw(DimensionMismatch("omega records must have size $((grid.nx, grid.ny, grid.nz + 1))"))
         record_size(zeta) == (grid.nx, grid.ny, 1) ||
             throw(DimensionMismatch("zeta records must have size $((grid.nx, grid.ny, 1))"))
         record_times(omega) == record_times(zeta) ||
             throw(ArgumentError("omega and zeta must have the same time records"))
-        return new{S1, S2}(omega, zeta, grid)
+        return new{S1, S2, G}(omega, zeta, grid)
     end
 end
 
@@ -77,8 +77,8 @@ function load_record!(dest, s::CrocoOmegaRecords, n)
     return dest
 end
 
-struct CrocoVelocity{U, V, W, Z, I}
-    grid :: CrocoGrid
+struct CrocoVelocity{G <: CrocoGrid, U, V, W, Z, I}
+    grid :: G
     u :: U
     v :: V
     w :: W              # dκ/dt at w levels

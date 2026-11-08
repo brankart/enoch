@@ -23,7 +23,9 @@
 #   fmask(i,j,k) = product of the 4 surrounding tmask (no lateral slip
 #   condition is encoded in fmask here).
 
-struct RegularLonLatCGrid
+# Array fields are type parameters (Vector, Array on the CPU), so that a copy
+# of the grid can hold GPU arrays (see src/Architectures/devices.jl).
+struct RegularLonLatCGrid{V <: AbstractVector{Float64}, M <: AbstractArray{Int8, 3}}
     nx :: Int
     ny :: Int
     nz :: Int
@@ -31,13 +33,21 @@ struct RegularLonLatCGrid
     lat_min_deg :: Float64
     dlon_deg :: Float64
     dlat_deg :: Float64
-    depth_t_m :: Vector{Float64}      # depth of T levels (nz)
-    depth_w_m :: Vector{Float64}      # depth of W levels = top faces (nz)
+    depth_t_m :: V                    # depth of T levels (nz)
+    depth_w_m :: V                    # depth of W levels = top faces (nz)
     depth_bottom_m :: Float64         # bottom face of the last level
     earth_radius_m :: Float64
     land_border :: Bool
-    tmask :: Array{Int8, 3}           # (nx, ny, nz), 1 = ocean
+    tmask :: M                        # (nx, ny, nz), 1 = ocean
 end
+
+# Positional constructor converting scalars and arrays to the CPU types.
+RegularLonLatCGrid(nx, ny, nz, lon_min, lat_min, dlon, dlat, depth_t, depth_w, depth_bottom,
+                   earth_radius, land_border, tmask) =
+    RegularLonLatCGrid{Vector{Float64}, Array{Int8, 3}}(nx, ny, nz, lon_min, lat_min, dlon, dlat,
+                                                        collect(Float64, depth_t), collect(Float64, depth_w),
+                                                        depth_bottom, earth_radius, land_border,
+                                                        convert(Array{Int8, 3}, tmask))
 
 """
     RegularLonLatCGrid(; lon_min_deg, lon_max_deg, lat_min_deg, lat_max_deg,

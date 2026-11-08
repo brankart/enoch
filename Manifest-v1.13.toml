@@ -2,7 +2,7 @@
 
 julia_version = "1.13.3"
 manifest_format = "2.1"
-project_hash = "081e451cb2769a2da64cf205cf2fb467728264a3"
+project_hash = "686046e59347cb840fb772d204f1ce36418f4613"
 
 [[deps.ArgTools]]
 uuid = "0dad84c5-d112-42e6-8d28-ef12dabb789f"
@@ -94,6 +94,17 @@ deps = ["NCDatasets", "Random", "TOML"]
 path = "."
 uuid = "e7aaae86-2a66-4077-857b-9b76d502de78"
 version = "0.1.0"
+
+    [deps.Enoch.extensions]
+    EnochAMDGPUExt = ["AMDGPU", "KernelAbstractions", "Adapt"]
+    EnochCUDAExt = ["CUDA", "KernelAbstractions", "Adapt"]
+    EnochKernelAbstractionsExt = ["KernelAbstractions", "Adapt"]
+
+    [deps.Enoch.weakdeps]
+    AMDGPU = "21141c5a-9bdb-4563-92ae-f87d6854732e"
+    Adapt = "79e6a3ab-5dfb-504d-930d-738a2a938a0e"
+    CUDA = "052768ef-5323-5732-b1bb-66c8b64840ba"
+    KernelAbstractions = "63c18a36-062a-441e-b654-da1e3ab1ce7c"
 
 [[deps.FileWatching]]
 uuid = "7b1f6079-737a-58dc-b8bc-7a2ca5c1b5ee"

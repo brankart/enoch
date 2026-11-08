@@ -14,7 +14,13 @@ Core code in Julia; visualization tools in Python (`visualization/`).
   and curvilinear grids such as MED12, partial bottom cells) and CROCO files
   (s-coordinates, free surface, ω), file sequences, progressive loading,
   Euler/RK2/RK4,
-  forward/backward, 2D/3D, boundary behaviour, threads, particle parts;
+  forward/backward, 2D/3D, boundary behaviour, threads, particle parts,
+  background reading of the records, optional Float32 storage;
+- parallel launch of all members on any number of nodes (`--distribute`,
+  Slurm, no MPI);
+- GPU execution through KernelAbstractions (CUDA, AMDGPU), optional and
+  experimental: implemented and tested on the CPU, not yet run on a GPU
+  ([docs/src/gpu.md](docs/src/gpu.md));
 - sub-grid diffusion (reproducible random walk, constant Kh, Kv) and
   tracer tagging (tracers sampled at the particle positions);
 - trajectory output in a CF-based layout (one file per label and member);
@@ -23,7 +29,7 @@ Core code in Julia; visualization tools in Python (`visualization/`).
   release site or tracer) and animations (`visualization/`).
 
 Not yet available: connectivity diagnostics, Kv read from model files,
-MPI/GPU.
+MPI (one member over several nodes).
 
 ## Installation
 
@@ -96,7 +102,9 @@ julia -t auto bin/enoch.jl vortex-check validation/axisymmetric_vortex/check_gau
                                            # accuracy of interpolation and advection
 ```
 
-Use `julia -t auto` (or `-t N`) to advect particles on several threads.
+Use `julia -t N` to advect particles on N threads, or `julia -t N,1` to add
+one thread that reads the next records in the background (see
+[docs/src/running.md](docs/src/running.md)).
 
 Typical workflow (templates: `julia bin/enoch.jl params seed`, `... params advect`):
 

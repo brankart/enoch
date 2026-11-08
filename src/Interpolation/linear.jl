@@ -35,7 +35,8 @@ interpolation_scheme(::Val{S}) where {S} =
     return value
 end
 
-@inline function interpolate_component(window::FieldWindow, g::CGrid, offset,
+# `window`: a FieldWindow, or its WindowView in device code.
+@inline function interpolate_component(window, g::CGrid, offset,
                                        levels, bottom_zero, lon, lat, depth, t)
     i0, fx, j0, fy = horizontal_index(g, offset, lon, lat)
     if bottom_zero

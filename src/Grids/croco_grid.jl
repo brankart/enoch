@@ -24,21 +24,23 @@
 # For the generic interpolation code, `depth_t_m` and `depth_w_m` hold the κ
 # positions of the ρ and w levels (not depths).
 
-struct CrocoGrid
+# Array fields are type parameters (see CurvilinearCGrid).
+struct CrocoGrid{H <: CurvilinearCGrid, M <: AbstractMatrix{Float64}, V <: AbstractVector{Float64},
+                 I <: AbstractArray{Int8, 3}}
     nx :: Int
     ny :: Int
     nz :: Int                          # number of ρ levels N
-    horizontal :: CurvilinearCGrid
-    h :: Matrix{Float64}               # bathymetry at ρ points [m]
+    horizontal :: H
+    h :: M                             # bathymetry at ρ points [m]
     hc :: Float64                      # critical depth [m]
     vtransform :: Int
-    s_w :: Vector{Float64}             # N + 1 (bottom to surface)
-    cs_w :: Vector{Float64}
-    s_r :: Vector{Float64}             # N
-    cs_r :: Vector{Float64}
-    tmask :: Array{Int8, 3}            # (nx, ny, N), mask_rho on every level
-    depth_t_m :: Vector{Float64}       # κ of ρ levels: 0.5, 1.5, ..., N − 0.5
-    depth_w_m :: Vector{Float64}       # κ of w levels: 0, 1, ..., N
+    s_w :: V                           # N + 1 (bottom to surface)
+    cs_w :: V
+    s_r :: V                           # N
+    cs_r :: V
+    tmask :: I                         # (nx, ny, N), mask_rho on every level
+    depth_t_m :: V                     # κ of ρ levels: 0.5, 1.5, ..., N − 0.5
+    depth_w_m :: V                     # κ of w levels: 0, 1, ..., N
     earth_radius_m :: Float64
 end
 
@@ -147,7 +149,10 @@ end
 @inline grid_lonlat(g::CrocoGrid, ξ, η) = grid_lonlat(g.horizontal, ξ, η)
 @inline horizontal_index(g::CrocoGrid, offset, ξ, η) = horizontal_index(g.horizontal, offset, ξ, η)
 @inline horizontal_step(g::CrocoGrid, ξ, η, dE, dN) = horizontal_step(g.horizontal, ξ, η, dE, dN)
-@inline tcell_index(g::CrocoGrid, ξ, η, depth) = (tcell_index(g.horizontal, ξ, η, 0.0)[1:2]..., 1)
+@inline function tcell_index(g::CrocoGrid, ξ, η, depth)
+    i, j, _ = tcell_index(g.horizontal, ξ, η, 0.0)
+    return i, j, 1
+end
 
 @inline physical_depth(g::CrocoGrid, velocity, ξ, η, κ, t) =
     -z_of_kappa(g, κ, bathymetry(g, ξ, η), free_surface(velocity, ξ, η, t))
