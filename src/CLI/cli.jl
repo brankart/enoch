@@ -15,6 +15,12 @@ commands:
   advect <config.toml> [--member M] [--part K/N]
                           advect all labels for all members (or member M),
                           optionally only part K of N of the particles
+  advect <config.toml> --distribute [--parts N] [--member M]
+                          one task of a parallel launch (srun): the
+                          (member, part) units are shared among the tasks
+                          (task from SLURM_PROCID, SLURM_NTASKS; or give
+                          it with --task K/N instead of --distribute);
+                          --parts N splits every member into N parts
   help                    print this message
 
 parameter schemas: $(join(available_schemas(), ", "))
@@ -48,9 +54,18 @@ end
 function command_advect(args)
     isempty(args) && (print(stderr, USAGE); return 2)
     config, options = args[1], args[2:end]
-    members, part, nparts = nothing, 1, 1
+    members, part, nparts, parts, task = nothing, 1, 1, nothing, nothing
+    fraction(flag, value) = begin
+        k = match(r"^(\d+)/(\d+)$", value)
+        k === nothing && throw(ArgumentError("$flag expects K/N, got $value"))
+        parse(Int, k[1]), parse(Int, k[2])
+    end
     while !isempty(options)
         flag = popfirst!(options)
+        if flag == "--distribute"
+            task = slurm_task()
+            continue
+        end
         isempty(options) && throw(ArgumentError("missing value after $flag"))
         value = popfirst!(options)
         if flag == "--member"
@@ -58,14 +73,22 @@ function command_advect(args)
             m === nothing && throw(ArgumentError("--member expects an integer, got $value"))
             members = [m]
         elseif flag == "--part"
-            k = match(r"^(\d+)/(\d+)$", value)
-            k === nothing && throw(ArgumentError("--part expects K/N, got $value"))
-            part, nparts = parse(Int, k[1]), parse(Int, k[2])
+            part, nparts = fraction(flag, value)
+        elseif flag == "--parts"
+            parts = tryparse(Int, value)
+            parts === nothing && throw(ArgumentError("--parts expects an integer, got $value"))
+        elseif flag == "--task"
+            task = fraction(flag, value)
         else
             throw(ArgumentError("unknown option $flag"))
         end
     end
-    run_advection(read_parameters(config, "advect"); members, part, nparts)
+    if parts !== nothing
+        task === nothing && throw(ArgumentError("--parts needs --distribute or --task"))
+        nparts == 1 || throw(ArgumentError("--parts and --part cannot be combined"))
+        nparts = parts
+    end
+    run_advection(read_parameters(config, "advect"); members, part, nparts, task)
     return 0
 end
 

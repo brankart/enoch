@@ -198,19 +198,76 @@ function output_every(params)
     return every, nsteps ÷ every + 1
 end
 
+# Distribution of the work over the tasks of one parallel launch (e.g. the
+# Slurm tasks of one `srun`): the work units are the (member, part) pairs,
+# member-major (m1 p1, m1 p2, ..., m2 p1, ...); task k of N (1-based) takes
+# units k, k + N, k + 2N, ... (round robin). Units are independent: the
+# result of a unit does not depend on the task that runs it.
+
+"""(member, part) work units of `members` split into `nparts` parts each, member-major."""
+work_units(members, nparts) = [(m, k) for m in members for k in 1:nparts]
+
 """
-    run_advection(params; members = nothing, part = 1, nparts = 1, verbose = true)
-        -> Vector{String}
+    task_units(units, task, ntasks) -> units[task:ntasks:end]
+
+Work units of task `task` (1-based) of `ntasks` (round robin).
+"""
+function task_units(units, task, ntasks)
+    ntasks >= 1 && 1 <= task <= ntasks ||
+        throw(ArgumentError("task $task not in 1:$ntasks"))
+    return units[task:ntasks:end]
+end
+
+"""
+    slurm_task(env = ENV) -> (task, ntasks)
+
+Task number (1-based) and number of tasks of a Slurm step, from
+SLURM_PROCID (0-based) and SLURM_NTASKS.
+"""
+function slurm_task(env = ENV)
+    procid = tryparse(Int, get(env, "SLURM_PROCID", ""))
+    ntasks = tryparse(Int, get(env, "SLURM_NTASKS", ""))
+    (procid === nothing || ntasks === nothing) &&
+        throw(ArgumentError("--distribute needs SLURM_PROCID and SLURM_NTASKS (run it with srun), " *
+                            "or give the task explicitly with --task K/N"))
+    return procid + 1, ntasks
+end
+
+"""
+    run_advection(params; members = nothing, part = 1, nparts = 1, task = nothing,
+                  verbose = true) -> Vector{String}
 
 Run `enoch advect` for the given members (default: all `[ensemble] members`).
+Without `task`: part `part` of `nparts` of every member. With
+`task = (k, N)`: the work units (member, part), each member split into
+`nparts` parts, are distributed over N tasks and this call runs those of
+task k (see `task_units`); `part` must then be 1.
 Returns the trajectory files written.
 """
-function run_advection(params; members = nothing, part = 1, nparts = 1, verbose = true)
+function run_advection(params; members = nothing, part = 1, nparts = 1, task = nothing,
+                       verbose = true)
     inp, adv = params["input"], params["advection"]
     members = members === nothing ? params["ensemble"]["members"] : members
     for m in members
         m in params["ensemble"]["members"] ||
             throw(ArgumentError("member $m is not in [ensemble] members"))
+    end
+    nparts >= 1 || throw(ArgumentError("the number of parts must be ≥ 1"))
+    if task === nothing
+        part_range(1, part, nparts)                         # checks 1 ≤ part ≤ nparts
+        units = [(m, part) for m in members]
+    else
+        part == 1 || throw(ArgumentError("a single part (--part) cannot be combined with " *
+                                         "distributed tasks (use --parts N)"))
+        all_units = work_units(members, nparts)
+        units = task_units(all_units, task...)
+        if verbose
+            println("task $(task[1])/$(task[2]): ", isempty(units) ? "no work unit" :
+                    join(("member $m" * (nparts > 1 ? " part $k/$nparts" : "") for (m, k) in units), ", "),
+                    " ($(length(all_units)) units for $(task[2]) tasks)")
+            flush(stdout)
+        end
+        isempty(units) && return String[]
     end
     every, nobs = output_every(params)
     grid = run_grid(params)
@@ -226,7 +283,7 @@ function run_advection(params; members = nothing, part = 1, nparts = 1, verbose 
     end
 
     paths = String[]
-    for member in members
+    for member in unique(first.(units))
         prepare_s = @elapsed begin
             velocity, origin = member_velocity(params, grid, member)
             tracers = member_tracers(params, grid, member, origin)
@@ -234,7 +291,8 @@ function run_advection(params; members = nothing, part = 1, nparts = 1, verbose 
         verbose && (println("member $member: input fields prepared in $(seconds_string(prepare_s)) ",
                             "(load = \"$(inp["load"])\")"); flush(stdout))
         try
-            for label in params["particles"]["labels"]
+            for part in (k for (m, k) in units if m == member), label in params["particles"]["labels"]
+                name = "member $member" * (nparts > 1 ? ", part $part/$nparts" : "") * ", label $label"
                 seed = read_particle_file(replace(params["particles"]["files"], "{label}" => label))
                 seed_origin = parse_time_units(seed.time_units)
                 seed_origin == (1.0, origin) ||
@@ -260,7 +318,7 @@ function run_advection(params; members = nothing, part = 1, nparts = 1, verbose 
                         record!(writer, p, t, ntracers(tracers) == 0 ? () : sample!(tracers, p, t)))
                     if verbose && progress_s > 0 && 0 < n < nsteps && time() - timer.last_print >= progress_s
                         timer.last_print = time()
-                        println("  member $member, label $label: step $n/$nsteps, ",
+                        println("  $name: step $n/$nsteps, ",
                                 "day $(round(n * adv["timestep_s"] / 86400; digits = 2)) of ",
                                 "$(round(adv["duration_s"] / 86400; digits = 2)): ", timing_string(timer))
                         flush(stdout)
@@ -277,7 +335,7 @@ function run_advection(params; members = nothing, part = 1, nparts = 1, verbose 
                 push!(paths, path)
                 if verbose
                     counts = join(("$k: $v" for (k, v) in sort!(collect(status_counts(particles))) if v > 0), ", ")
-                    println("member $member, label $label: $(length(particles)) particles, ",
+                    println("$name: $(length(particles)) particles, ",
                             "$(Threads.nthreads()) threads, ", timing_string(timer), " -> $path ($counts)")
                     flush(stdout)
                 end

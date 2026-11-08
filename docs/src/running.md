@@ -1,6 +1,7 @@
 # Running an advection
 
-`enoch advect <config.toml> [--member M] [--part K/N]`
+`enoch advect <config.toml> [--member M] [--part K/N]`, or in a parallel
+launch `enoch advect <config.toml> --distribute [--parts P] [--member M]`
 (template: `julia bin/enoch.jl params advect`; parameters marked
 `<required>` must be given).
 
@@ -64,8 +65,14 @@ member 1, label sites: 6000 particles, 1 threads, 6.32 s (reading 2.95 s, steppi
   contiguous parts of every label and writes `..._p<K>of<N>.nc`; the parts
   concatenated along `trajectory` are identical to a single run. Each
   process reads the velocity of the member.
-MPI (one launcher for all processes) and GPUs are planned (later steps).
-`examples/slurm/` launches one process per member with `srun`.
+- **One launch for everything** (`--distribute`): every task of a parallel
+  launch (`srun`) runs the same command; the work units (member, part),
+  member-major, are shared round robin: task k of N (from `SLURM_PROCID` +
+  1 and `SLURM_NTASKS`, or `--task K/N`) runs units k, k + N, ... With
+  `--parts P` every member is split into P parts. Results do not depend on
+  the number of tasks (each unit writes the same file as the corresponding
+  `--member M --part K/P` run). The tasks may span several nodes; no MPI is
+  used. Example: `examples/slurm/`.
 
 ### Choosing the number of threads
 

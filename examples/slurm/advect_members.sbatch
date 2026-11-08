@@ -1,14 +1,18 @@
 #!/bin/bash
-# EnOCH: one process per ensemble member, one core per process (Slurm).
+# EnOCH: one parallel launch for all ensemble members (Slurm).
 # Submit from the directory holding the configuration files:
 #     sbatch /path/to/enoch/examples/slurm/advect_members.sbatch
 # Adapt the #SBATCH lines and the variables below to the machine
 # (here: Adastra, CINES, with the site Julia module).
 #
+# Every Slurm task runs `enoch advect <config> --distribute`: the work units
+# (member, part) are shared among the tasks (task k of N takes units k,
+# k + N, ...), so the same script serves any number of members and nodes.
+#
 #SBATCH --job-name=enoch_members
 #SBATCH --nodes=1
-#SBATCH --ntasks=2                # = number of members in MEMBERS
-#SBATCH --cpus-per-task=1         # cores (and Julia threads) per member
+#SBATCH --ntasks=2                # number of tasks (e.g. = number of members × PARTS)
+#SBATCH --cpus-per-task=1         # cores (and Julia threads) per task
 #SBATCH --threads-per-core=1      # no hyper-threading
 #SBATCH --time=01:00:00
 #SBATCH --output=enoch_members.o%j
@@ -21,20 +25,18 @@ module purge
 module load julia
 # export JULIA_DEPOT_PATH=$WORKDIR/julia_depot   # if packages were installed there
 
-export ENOCH_DIR=$HOME/github/enoch       # EnOCH repository
-export ENOCH_CONFIG=advect.toml           # advect configuration (same for all members)
-export ENOCH_MEMBERS="1 2"                # one Slurm task per member, in this order
-
-nmembers=$(echo $ENOCH_MEMBERS | wc -w)
-[ "$nmembers" -eq "$SLURM_NTASKS" ] || {
-    echo "ENOCH_MEMBERS has $nmembers members but the job has $SLURM_NTASKS tasks" >&2; exit 1; }
+ENOCH_DIR=$HOME/github/enoch      # EnOCH repository
+CONFIG=advect.toml                # advect configuration (members listed in [ensemble])
+PARTS=1                           # parts per member (> 1: particles of a member split over tasks)
 
 # Compile the package once, before the tasks start (otherwise every task
 # would wait for the same precompilation).
 julia --project=$ENOCH_DIR -e 'using Enoch'
 
 # The particle files must exist (run `enoch seed` before, once).
+# One log per task: enoch_task_<task number, from 0>.log
 date
 srun --ntasks=$SLURM_NTASKS --cpus-per-task=$SLURM_CPUS_PER_TASK --cpu-bind=cores \
-     $ENOCH_DIR/examples/slurm/member_task.sh
+     --output=enoch_task_%t.log \
+     julia -t $SLURM_CPUS_PER_TASK $ENOCH_DIR/bin/enoch.jl advect $CONFIG --distribute --parts $PARTS
 date

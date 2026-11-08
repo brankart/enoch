@@ -35,8 +35,8 @@ temperature. Results are recorded in `docs/src/numerics.md`.
 
 ## Full ensemble
 
-For 30 members × 3 years: one process per member (`--member M`, see
-`examples/slurm/` for a Slurm script),
+For 30 members × 3 years: one process per member, all started by one
+`srun` with `--distribute` (see `examples/slurm/`),
 `load = "progressive"` and file patterns with `*` for the sequence of
 output files (sorted by name: make sure names sort chronologically).
 One record of one 3-D variable takes 87 MB in memory (432 × 502 × 50 × 8

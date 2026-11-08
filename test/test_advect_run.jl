@@ -182,6 +182,28 @@ end
             full = NCDataset(d -> d["lon"].var[:, :], "out/traj_B_m02.nc")
             joined = reduce(hcat, [NCDataset(d -> d["lon"].var[:, :], f) for f in parts])
             @test isequal(full, joined)
+            # Distributed tasks: 2 members × 2 parts = 4 units over 3 tasks
+            # (task 1: m1 p1, m2 p2; task 2: m1 p2; task 3: m2 p1); the joined
+            # parts equal the full runs. A task without unit writes nothing.
+            @test Enoch.work_units([1, 2], 2) == [(1, 1), (1, 2), (2, 1), (2, 2)]
+            @test Enoch.task_units(Enoch.work_units([1, 2], 2), 1, 3) == [(1, 1), (2, 2)]
+            @test_throws ArgumentError Enoch.task_units([(1, 1)], 4, 3)
+            @test Enoch.slurm_task(Dict("SLURM_PROCID" => "0", "SLURM_NTASKS" => "3")) == (1, 3)
+            @test_throws ArgumentError Enoch.slurm_task(Dict("SLURM_NTASKS" => "3"))
+            raw["output"]["directory"] = "out_tasks"
+            ptasks = validate_parameters(raw, "advect")
+            written = [run_advection(ptasks; nparts = 2, task = (k, 3), verbose = false) for k in 1:3]
+            @test written[1] == ["out_tasks/traj_A_m01_p1of2.nc", "out_tasks/traj_B_m01_p1of2.nc",
+                                 "out_tasks/traj_A_m02_p2of2.nc", "out_tasks/traj_B_m02_p2of2.nc"]
+            @test run_advection(ptasks; nparts = 2, task = (5, 5), verbose = false) == String[]
+            for label in ("A", "B"), m in ("01", "02")
+                full = NCDataset(d -> d["lon"].var[:, :], "out/traj_$(label)_m$m.nc")
+                joined = reduce(hcat, [NCDataset(d -> d["lon"].var[:, :], "out_tasks/traj_$(label)_m$(m)_p$(k)of2.nc")
+                                       for k in 1:2])
+                @test isequal(full, joined)
+            end
+            @test_throws ArgumentError run_advection(ptasks; part = 2, nparts = 2, task = (1, 3), verbose = false)
+
             # Verbose output: preparation time, then the timing breakdown per label.
             raw["output"]["directory"] = "out_verbose"
             raw["output"]["progress_interval_s"] = 1e-9                       # a progress line every step
@@ -259,6 +281,19 @@ end
             @test redirect_stderr(() -> Enoch.main(["advect", "advect.toml", "--part", "x"]), devnull) == 1
             @test redirect_stderr(() -> Enoch.main(["advect", "advect.toml", "--member"]), devnull) == 1
             @test redirect_stderr(() -> Enoch.main(["advect", "advect.toml", "--member", "4"]), devnull) == 1
+            # Distributed: explicit task, or from the Slurm variables.
+            @test quiet(() -> Enoch.main(["advect", "advect.toml", "--task", "2/2", "--parts", "3"])) == 0
+            @test isfile("output/traj_S_m1_p2of3.nc") && !isfile("output/traj_S_m1_p1of3.nc")
+            withenv("SLURM_PROCID" => "0", "SLURM_NTASKS" => "2") do
+                @test quiet(() -> Enoch.main(["advect", "advect.toml", "--distribute", "--parts", "3"])) == 0
+            end
+            @test isfile("output/traj_S_m1_p1of3.nc") && isfile("output/traj_S_m1_p3of3.nc")
+            withenv("SLURM_PROCID" => nothing, "SLURM_NTASKS" => nothing) do
+                @test redirect_stderr(() -> Enoch.main(["advect", "advect.toml", "--distribute"]), devnull) == 1
+            end
+            @test redirect_stderr(() -> Enoch.main(["advect", "advect.toml", "--parts", "2"]), devnull) == 1
+            @test redirect_stderr(() -> Enoch.main(["advect", "advect.toml", "--task", "1/2", "--part", "1/2",
+                                                    "--parts", "2"]), devnull) == 1
         end
     end
 end

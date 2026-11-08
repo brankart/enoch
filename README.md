@@ -104,11 +104,12 @@ Typical workflow (templates: `julia bin/enoch.jl params seed`, `... params advec
 julia bin/enoch.jl seed seed.toml                    # particle file of one label
 julia -t auto bin/enoch.jl advect advect.toml        # all labels, all members
 julia -t auto bin/enoch.jl advect advect.toml --member 3 --part 1/4
+srun julia -t 4 bin/enoch.jl advect advect.toml --distribute   # members shared among Slurm tasks
 ```
 
 See `examples/vortex_ensemble/` (analytic fields), `examples/nemo_med12/`
 (NEMO MED12 ensemble), `examples/croco_swio/` (CROCO SWIO ensemble) and
-`examples/slurm/` (one process per member with Slurm) for
+`examples/slurm/` (all members in one Slurm launch) for
 complete runs, and
 `validation/axisymmetric_vortex/` for accuracy checks.
 
