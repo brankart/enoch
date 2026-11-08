@@ -35,6 +35,36 @@ python -m enoch_viz.animate traj_A_m1.nc --grid mesh_mask.nc --tail 4 --fps 8 -o
 
 One frame per output time; `.mp4` needs ffmpeg (not required for `.gif`).
 
+## Particles of several members (animation)
+
+```sh
+python -m enoch_viz.particles work/output                       # all members and labels -> particles.gif
+python -m enoch_viz.particles work/output --members 1 2 --labels sites \
+    --region 53 60 -22 -14 --dot-size 4 --grid grid.nc -o spread.gif
+python -m enoch_viz.particles work/output --frame 24 -o day3.png  # one frame
+```
+
+One frame per output time: every particle present at that time (released and
+not lost) is a dot, coloured by its member; the model land is shaded light grey
+and the model coastline (edges between land and ocean cells) drawn in black.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `paths` | `.` | trajectory files, or directories holding them (`*.nc`; member and label read from the file attributes; `--part` files joined) |
+| `--members` | all found (first 8 if more) | members to draw; at most 8 (one categorical colour each, fixed per member) |
+| `--labels` | all found | labels of the particle sets |
+| `--region LON0 LON1 LAT0 LAT1` | extent of the particles + 5 % | map region [°] |
+| `--dot-size` | 2.5 | dot diameter [points] |
+| `--grid` | `input.grid_file` of the files, if found | NEMO `mesh_mask` or CROCO grid file (land, coastline) |
+| `--every` | 1 | draw one output time in `every` |
+| `--fps` | 8 | frames per second |
+| `--frame` | -1 (last) | frame written when the output is `.png` |
+| `--max-particles` | all | random subset per member and label (`--seed`) |
+| `-o` | `particles.gif` | `.gif`, `.mp4` (needs ffmpeg) or `.png` |
+
+Dates in the titles are the offsets from the time origin of the files (calendar
+ignored, as in EnOCH). Longitudes are not wrapped across the date line.
+
 ## Tests
 
 ```sh

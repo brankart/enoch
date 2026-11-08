@@ -14,4 +14,5 @@ if [ -x "$PY" ]; then
     $PY -m enoch_viz.trajectories work/output/traj_sites_m001.nc work/output/traj_sites_m002.nc \
         --grid data/mesh_mask_MED12_v75_full.nc --max-particles 600 \
         --extent 10.5 13.5 35.8 38.2 -o work/map_sicily.png
+    $PY -m enoch_viz.particles work/output --grid data/mesh_mask_MED12_v75_full.nc -o work/particles.gif
 fi
