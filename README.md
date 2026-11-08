@@ -81,6 +81,11 @@ source visualization/.venv/bin/activate
 pip install --only-binary=netCDF4 -r visualization/requirements.txt
 ```
 
+`requirements.txt` gives minimum versions (any Python ≥ 3.10); the exact
+versions tested (macOS, Python 3.12) are in `requirements-tested.txt`. On
+clusters, use a recent Python module if the default `python3` is old (e.g.
+`module load cray-python` on Adastra) before creating the environment.
+
 ## Usage
 
 ```sh

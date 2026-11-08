@@ -1,0 +1,10 @@
+# Exact versions tested on macOS 14 arm64, Python 3.12 (reproducible environment).
+# Portable installation (other Python versions, clusters): requirements.txt
+# netCDF4 1.7.5.x has no binary wheel for macOS 14 arm64: install with
+#   pip install --only-binary=netCDF4 -r requirements-tested.txt
+numpy==2.5.4
+matplotlib==3.11.2
+xarray==2026.9.0
+netCDF4==1.7.4
+cftime==1.6.6.1
+pillow==13.0.0       # installed with matplotlib; used directly by the tests and GIF writer
