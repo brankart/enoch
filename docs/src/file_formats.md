@@ -128,25 +128,42 @@ otherwise `enoch advect` stops.
 
 One file per label and ensemble member (and per particle part with
 `--part K/N`): `<directory>/<prefix>_<label>_m<member>[_p<K>of<N>].nc`.
-Layout: based on the CF discrete sampling geometry *trajectory*
-(multidimensional array representation, `featureType = "trajectory"`), with
-one deliberate departure: all particles share the output times, so `time`
-is stored once, `time(obs)`, instead of `time(trajectory, obs)` (smaller
-files; project owner's decision). Strict CF tools may therefore not
-recognise the files as CF-compliant.
+Layout: CF discrete sampling geometry *trajectory*, multidimensional array
+representation (`featureType = "trajectory"`, `Conventions = "CF-1.8"`).
+`obs` counts the output intervals since the release of each particle:
+
+    time(i, k) = release_time(i) + (k − 1) · obs_interval_s,   k = 1 … nobs,
+
+where `obs_interval_s` = ± `output_interval_s` (negative backward) is a
+global attribute. Observation 1 is the release, at the seed position.
+
+The number of observations is the same for every particle:
+- with `[advection] tracking_duration_s` = D > 0: nobs = D / `output_interval_s` + 1;
+- with D = 0: nobs = `duration_s` / `output_interval_s` + 1.
+
+Particles released less than D before the end of the run are tracked until
+the end only; their last observations are empty.
+
+(Before INSTRUCT9c, `time(obs)` was shared by all particles and `obs` was
+the common output clock; the Python tools still read those files.)
 
 | Variable | Dimensions (ncdump) | Content |
 |---|---|---|
 | `trajectory` | (trajectory) | particle id (`cf_role = trajectory_id`) |
-| `time` | (obs) | output time, `seconds since <origin>` |
+| `time` | (trajectory, obs) | observation time, `seconds since <origin>` (NaN where no position) |
 | `lon`, `lat`, `depth` | (trajectory, obs) | positions (Float64 or Float32: `precision`) |
 | `<tracer>` | (trajectory, obs) | tracer values sampled at the positions (`[tracers] names`; units and long_name copied from the input files; NaN where no position) |
 | `release_time`, `source` | (trajectory) | from the particle file |
-| `status` | (trajectory) | final status, `flag_values` 0–4, `flag_meanings` not_released active lost_coast lost_bottom lost_open_boundary |
+| `status` | (trajectory) | final status, `flag_values` 0–5, `flag_meanings` not_released active lost_coast lost_bottom lost_open_boundary completed (`completed`: tracked for the whole tracking duration; `active`: still tracked at the end of the run) |
 | `time_lost`, `lon_lost`, `lat_lost`, `depth_lost` | (trajectory) | time and position where the particle was lost |
 
-Observations are at `start_time_s + k × output_interval_s`. A value is
-present when the particle is active at that time (including the output at
-its release time, at its initial position) or was lost exactly then;
-otherwise the positions are the fill value NaN (`_FillValue = NaN`). Global attributes:
-label, member, part and all run parameters.
+A value is present (time, positions and tracers) when the particle is
+active at that time, or was lost or completed exactly then. Otherwise the
+values are the fill value NaN (`_FillValue = NaN`).
+
+Global attributes: label, member, part, `obs_interval_s` and all run
+parameters. Tracer variables carry `coordinates = "time lon lat depth"`.
+
+**Size:** nobs × particles × (8 bytes for time + 3 positions + tracers).
+A particle released late in the run still has nobs observations, so the
+tracking duration keeps the files small for progressive releases.

@@ -1,17 +1,18 @@
 # Tagging particles with tracer values (e.g. temperature, salinity) sampled
-# at their positions at every output time.
+# at their positions at their observation times.
 #
 # Each tracer is a T-point field read like the velocity (record source +
 # time window). Values are interpolated with the "masked_linear" scheme
 # (src/Interpolation/masked.jl). A particle gets a value when it is written
-# in the output at that time (active, or lost exactly then); otherwise NaN.
+# in the output at that time (active, or lost or completed exactly then);
+# otherwise NaN.
 
 struct TracerSampler{G, W}
     grid :: G
     names :: Vector{String}
     windows :: Vector{W}
     attributes :: Vector{Dict{String, Any}}    # units, long_name, ... of each tracer
-    values :: Vector{Vector{Float64}}          # values[k][i] for tracer k, particle i
+    values :: Vector{Vector{Float64}}          # values[k][j] for tracer k, j-th sampled particle
 end
 
 """
@@ -39,23 +40,29 @@ ntracers(s::TracerSampler) = length(s.names)
 windows(s::TracerSampler) = s.windows
 
 """
-    sample!(sampler, particles, t) -> sampler.values
+    sample!(sampler, particles, t, indices = eachindex(particles.id)) -> sampler.values
 
-Sample every tracer at the positions of the particles written at time `t`.
+Sample every tracer at time `t` at the positions of the particles `indices`
+that are written at that time: `values[k][j]` for particle `indices[j]`.
 """
-function sample!(s::TracerSampler, p::Particles, t)
+function sample!(s::TracerSampler, p::Particles, t, indices = eachindex(p.id))
     for (k, window) in enumerate(s.windows)
         ensure_window!(window, t, t)
         values = s.values[k]
-        length(values) == length(p) || resize!(values, length(p))
-        Threads.@threads for i in eachindex(p.id)
-            @inbounds values[i] = is_written(p, i, t) ?
+        length(values) == length(indices) || resize!(values, length(indices))
+        Threads.@threads for j in eachindex(indices)
+            @inbounds i = indices[j]
+            @inbounds values[j] = is_written(p, i, t) ?
                 interpolate_tracer(window, s.grid, p.x[i], p.y[i], p.zs[i], t) : NaN
         end
     end
     return s.values
 end
 
-"""Whether particle i appears in the output at time t (active, or lost at t)."""
+"""
+Whether particle i appears in the output at time t: active, lost at t, or
+completed (a completed particle is only asked for at its completion time,
+its last observation).
+"""
 @inline is_written(p::Particles, i, t) =
-    p.status[i] == ACTIVE || (is_lost(p.status[i]) && p.time_lost[i] == t)
+    p.status[i] == ACTIVE || p.status[i] == COMPLETED || (is_lost(p.status[i]) && p.time_lost[i] == t)

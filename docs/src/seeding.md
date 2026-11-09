@@ -29,6 +29,37 @@ isotropic Gaussian of standard deviation σ R in metres along each axis.
 A new independent sample is drawn for every release time. All particles are
 at `depth_m`. `source` = index of the centre.
 
+**Release times** (`release`):
+- `"instant"` (default): `particles_per_center` particles per centre at
+  each time of `release_times_s`.
+- `"uniform"`: progressive release. `release_times_s` holds the boundaries
+  t₀ < t₁ < … < t_m of consecutive windows [t_(j−1), t_j). In each window,
+  each centre releases `particles_per_center` particles. Each particle gets
+  an independent release time drawn from the discrete uniform distribution
+
+      t = t_(j−1) + k·Δ,   k ∈ {0, …, (t_j − t_(j−1))/Δ − 1},
+
+  with Δ = `release_step_s`. Its position is drawn as above.
+  - **Clock:** `enoch advect` releases particles only at its time steps,
+    so Δ must be a multiple of the advection time step and t₀ must lie on
+    its clock (it stops otherwise). Use Δ = the time step for the finest
+    resolution.
+  - **Window lengths:** each window must be a multiple of Δ.
+  - **Order:** the particles are sorted by release time in the file (stable
+    sort). This lets `enoch advect` visit only the particles in flight
+    ([running.md](running.md)).
+  - **Examples:** one long period is two boundaries. For 10⁶ particles per
+    month, give the month boundaries in seconds and set
+    `particles_per_center` = 10⁶ / (number of centres).
+
+  ```toml
+  [gaussian]
+  release = "uniform"
+  release_step_s = 1800.0
+  release_times_s = [31536150.0, 32054550.0]   # one 6-day window
+  particles_per_center = 20000
+  ```
+
 **Truncation by the mask.** Gaussian seeding requires the model grid
 (`[seeding] grid_file`). A draw is rejected and redrawn when the particle
 would not be active at its release: land cell, depth below the bottom,
@@ -41,6 +72,9 @@ Explicit positions (`points`, `csv`) are not resampled: a particle on land
 is lost at its release (status and position recorded).
 
 ### Reproducibility
+
+`instant` draws exactly the same particles as before the `uniform` option
+existed (no extra random draw, same order).
 
 The random generator is `Random.Xoshiro(rng_seed)`. Julia does not guarantee
 identical random streams across Julia versions; the particle file stores the

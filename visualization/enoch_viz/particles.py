@@ -8,9 +8,13 @@ several ensemble members (one colour per member).
 `paths`: trajectory files written by ``enoch advect``, or directories holding
 them (default: the current directory). Member and label are read from the
 attributes of each file; files that are parts of the same member and label
-(``--part K/N``) are joined. Each frame shows one output time: every particle
-present at that time (released and not lost) is a dot coloured by its member;
-the model land is shaded light grey and its coastline drawn in black.
+(``--part K/N``) are joined. Each frame shows one date of a regular clock
+with the observation interval, from the first observation to the last: every
+particle present at that date (released and not lost or completed) is a dot
+coloured by its member; the model land is shaded light grey and its
+coastline drawn in black. With particles released at various times, a
+position between two observations of a particle is interpolated linearly in
+time (``enoch_viz.data.on_clock``; display only).
 
 Output: ``.gif`` (Pillow) or ``.mp4`` (needs ffmpeg) for the animation, or
 ``.png`` for the single frame `--frame` (default: the last one).
@@ -36,6 +40,7 @@ from matplotlib.lines import Line2D
 
 from . import style
 from .coast import coast_segments, crop, read_land_mask
+from .data import observation_interval, observation_times, on_clock, output_clock
 
 DEFAULTS = {
     "paths": ["."],           # current directory
@@ -64,11 +69,13 @@ class Group:
     member: int
     label: str
     files: list
-    lon: np.ndarray        # (particle, obs) float32, NaN when absent
+    lon: np.ndarray        # (particle, obs) float32, NaN when absent; after `prepare`: (particle, time)
     lat: np.ndarray
-    time: np.ndarray       # (obs,) seconds since `time_units` origin
+    time: np.ndarray       # (particle, obs) observation times [s since the `time_units` origin];
+                           # after `prepare`: (time,) the common clock
     time_units: str
     grid_file: str
+    interval: float        # observation interval [s], signed
 
 
 def _file_info(path):
@@ -114,19 +121,21 @@ def find_trajectory_files(paths):
 
 def read_group(member, label, parts):
     """Read and join the parts of one (member, label)."""
-    lons, lats, time, units, grid_file = [], [], None, None, ""
+    lons, lats, times, units, interval, grid_file = [], [], [], None, None, ""
     for _, f in parts:
         with xr.open_dataset(f, decode_times=False) as ds:
             lons.append(ds["lon"].transpose("trajectory", "obs").values.astype(np.float32))
             lats.append(ds["lat"].transpose("trajectory", "obs").values.astype(np.float32))
-            t, u = ds["time"].values.astype(float), ds["time"].attrs.get("units", "")
-            if time is None:
-                time, units = t, u
+            t, u = observation_times(ds), ds["time"].attrs.get("units", "")
+            dt = observation_interval(ds, t)
+            times.append(t)
+            if units is None:
+                units, interval = u, dt
                 grid_file = str(ds.attrs.get("input.grid_file", ""))
-            elif not (np.array_equal(t, time) and u == units):
-                raise ValueError(f"{f}: output times differ from the other parts")
+            elif not (u == units and dt == interval and t.shape[1] == times[0].shape[1]):
+                raise ValueError(f"{f}: time units or observations differ from the other parts")
     return Group(member, label, [f for _, f in parts], np.concatenate(lons), np.concatenate(lats),
-                 time, units, grid_file)
+                 np.concatenate(times), units, grid_file, interval)
 
 
 def member_colors(all_members, members):
@@ -204,12 +213,17 @@ def prepare(paths=None, members=None, labels=None, max_particles=None, seed=0):
             g = read_group(m, l, found[(m, l)])
             if max_particles is not None and g.lon.shape[0] > max_particles:
                 keep = np.sort(rng.choice(g.lon.shape[0], max_particles, replace=False))
-                g.lon, g.lat = g.lon[keep], g.lat[keep]
+                g.lon, g.lat, g.time = g.lon[keep], g.lat[keep], g.time[keep]
             groups.append(g)
     units = {g.time_units for g in groups}
     if len(units) != 1:
         raise ValueError(f"trajectory files have different time units: {units}")
-    times = np.unique(np.concatenate([g.time for g in groups]))
+    # Common clock: the smallest observation interval, from the first observation.
+    steps = [abs(g.interval) for g in groups if g.interval != 0]
+    times = output_clock(np.concatenate([g.time.ravel() for g in groups]), min(steps) if steps else 0.0)
+    for g in groups:
+        g.lon, g.lat = (on_clock(a, g.time, g.interval, times) for a in (g.lon, g.lat))
+        g.time = times
     return groups, colors, times
 
 

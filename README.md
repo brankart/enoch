@@ -8,7 +8,8 @@ random (ensemble spread) from deterministic (ensemble mean) effects.
 Core code in Julia; visualization tools in Python (`visualization/`).
 
 **Status:** early development. Available so far:
-- seeding by named methods (Gaussian clouds on the sphere, point lists, CSV);
+- seeding by named methods (Gaussian clouds on the sphere, released at given
+  times or progressively, uniformly in time over windows; point lists, CSV);
 - advection of labelled particle sets for every ensemble member: linear
   interpolation of C-grid velocities read from NEMO files (regular lon-lat
   and curvilinear grids such as MED12, partial bottom cells) and CROCO files
@@ -24,7 +25,9 @@ Core code in Julia; visualization tools in Python (`visualization/`).
   ([docs/src/gpu.md](docs/src/gpu.md));
 - sub-grid diffusion (reproducible random walk, constant Kh, Kv) and
   tracer tagging (tracers sampled at the particle positions);
-- trajectory output in a CF-based layout (one file per label and member);
+- trajectory output in the CF trajectory layout, `time(trajectory, obs)` with
+  obs counted from each particle's release, and a tracking duration (one file
+  per label and member);
 - the analytic axisymmetric vortex test case and its accuracy check;
 - Python figures: trajectory maps (members as small multiples, coloured by
   release site or tracer) and animations (`visualization/`).

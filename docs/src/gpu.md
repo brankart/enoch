@@ -15,7 +15,10 @@ but it has not been run on a GPU yet.
 - **Copies:**
   - the grid and the particles are copied to the GPU once per label;
   - every record is copied to the GPU once, after it is read;
-  - particles are copied back to the CPU only at output times.
+  - particles are copied back to the CPU only at the steps where some
+    particle has an observation, and only the range of particles in flight
+    (with a progressive release on the time-step clock, this is every
+    step).
 - **Precision:** Float64 positions and arithmetic, as on the CPU (both V100
   and MI250X have fast Float64). `[input] storage = "float32"` halves the
   GPU memory used by the records.

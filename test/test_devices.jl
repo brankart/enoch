@@ -5,7 +5,8 @@ using Enoch: SerialDevice, device_grid, device_from_name, map_arrays, WindowView
              FieldWindow, ArrayRecords, ConstantRecords, GriddedVelocity, CrocoVelocity, CrocoGrid,
              RegularLonLatCGrid, RotatedFrame, rotated_lonlat_cgrid, Particles, advect!,
              BoundaryConditions, RandomWalk, AxisymmetricVortex, GaussianVortex, vortex_field,
-             ensure_window!, attach_device!, kernel_view, prefetch!, ACTIVE
+             ensure_window!, attach_device!, kernel_view, prefetch!, ACTIVE, COMPLETED, NOT_RELEASED,
+             ReleaseSchedule, stepping_range, release_range, recent_range, output_groups
 
 const PARTICLE_STATE_FIELDS = (:lon, :lat, :depth, :x, :y, :zs, :status, :time_lost)
 
@@ -144,5 +145,68 @@ end
                                         boundaries = BoundaryConditions(; surface = "reflect", bottom = "reflect"))
         @test same && seen
         @test count(==(ACTIVE), p.status) > 0
+    end
+    @testset "tracking duration, release order, step offset" begin
+        g = RegularLonLatCGrid(; lon_min_deg = -3.0, lon_max_deg = 3.0, lat_min_deg = 42.0,
+                                 lat_max_deg = 48.0, dlon_deg = 0.1, dlat_deg = 0.1, nz = 4,
+                                 depth_max_m = 100.0)
+        times = [0.0, 43200.0, 86400.0]
+        uvw(v) = cat((s * vortex_field(vortex, g, v) for s in (1.0, 1.3, 0.8))...; dims = 4)
+        u, v, w = uvw(:u), uvw(:v), 1e-4 .* ones(size(uvw(:u)))
+        mk() = GriddedVelocity(g, ArrayRecords(u, times), ArrayRecords(v, times), ArrayRecords(w, times))
+        rw = RandomWalk(; kh_m2_s = 50.0, kv_m2_s = 1e-3, seed = 4, member = 2, label = "B")
+        dt, n, age = 1800.0, 400, 6 * 3600.0
+        # Releases at steps 0..19, ordered; tracking 12 steps.
+        base = cloud(n, 1.0, 45.0, 1.2, 60.0)()
+        rel = [dt * ((k - 1) ÷ 20) for k in 1:n]
+        ordered() = Particles(base.lon, base.lat, base.depth; release_time = rel)
+        kw = (; timestep_s = dt, duration_s = 86400.0, diffusion = rw, max_age_s = age,
+                boundaries = BoundaryConditions(; bottom = "reflect"))
+
+        # Schedule ranges.
+        s = ReleaseSchedule(ordered(), 0.0, dt; max_age_s = age)
+        @test s.ordered && s.max_age_steps == 12
+        @test release_range(s, 3) == 61:80 && isempty(release_range(s, 25))
+        @test stepping_range(s, 0) == 1:20 && stepping_range(s, 15) == 81:320   # steps 4..15
+        @test recent_range(s, 15) == 61:320                                      # incl. completed at 15
+        @test output_groups(s, 15, 3, 5) == [collect(301:320) => 1, collect(241:260) => 2,
+                                             collect(181:200) => 3, collect(121:140) => 4,
+                                             collect(61:80) => 5]
+        shuffled_s = ReleaseSchedule(Particles(base.lon, base.lat, base.depth; release_time = reverse(rel)), 0.0, dt)
+        @test !shuffled_s.ordered && stepping_range(shuffled_s, 3) == 1:n
+        @test sort(output_groups(shuffled_s, 15, 3, 5)) ==
+              sort([sort(n + 1 .- r) => k for (r, k) in output_groups(s, 15, 3, 5)])
+
+        p = advect!(ordered(), mk(), g; kw...)
+        released = rel .<= 86400.0
+        @test count(==(COMPLETED), p.status) > 300
+        @test !any(p.status .== ACTIVE)                # all released at least 12 steps before the end
+        # Same particles in reverse order (not ordered: all particles visited): same states.
+        perm = n:-1:1
+        q = Particles(base.lon[perm], base.lat[perm], base.depth[perm]; release_time = rel[perm], id = perm)
+        advect!(q, mk(), g; kw...)
+        @test all(k -> isequal(getfield(q, k), getfield(p, k)[perm]), PARTICLE_STATE_FIELDS)
+        # A completed particle alone, from its release over the tracking
+        # duration, with the step offset of its release: identical (the
+        # random walk uses the step index of the full run).
+        for i in findall(==(COMPLETED), p.status)[[1, 150, 300]]
+            k0 = round(Int, rel[i] / dt)
+            one = Particles([base.lon[i]], [base.lat[i]], [base.depth[i]]; release_time = rel[i], id = [i])
+            advect!(one, mk(), g; kw..., max_age_s = Inf, start_time_s = rel[i], duration_s = age,
+                    step_offset = k0)
+            @test one.status[1] == ACTIVE && (one.lon[1], one.lat[1], one.depth[1]) == (p.lon[i], p.lat[i], p.depth[i])
+        end
+        # Device path: serial device identical, also with copies of the recent range only.
+        same, seen, _ = compare_devices(ordered, mk, g; kw..., sync_every = 3)
+        @test same && seen
+        logs = map((nothing, SerialDevice())) do device
+            log = Any[]
+            sl = ReleaseSchedule(ordered(), 0.0, dt; max_age_s = age)
+            cb = (q, t, k) -> k % 3 == 0 && push!(log, copy(q.lon[recent_range(sl, k)]))
+            r = advect!(ordered(), mk(), g; kw..., callback = cb, device, sync_at = k -> k % 3 == 0)
+            (log, r)
+        end
+        @test isequal(logs[1][1], logs[2][1]) && same_particles(logs[1][2], logs[2][2])
+        @test_throws ArgumentError advect!(ordered(), mk(), g; kw..., max_age_s = 1000.0)   # not a multiple of dt
     end
 end

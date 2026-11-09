@@ -154,10 +154,18 @@ const PARTICLE_STATE = (:lon, :lat, :depth, :x, :y, :zs, :status, :time_lost)
 device_particles(device, p::Particles) =
     NamedTuple{PARTICLE_FIELDS}(map(k -> device_array(device, getfield(p, k)), PARTICLE_FIELDS))
 
-"""Copy the state of the device particles `dp` into `p`."""
+"""Copy the state of the device particles `dp` into `p` (all, or the contiguous `range`)."""
 function copy_to_host!(p::Particles, dp)
     for k in PARTICLE_STATE
         copyto!(getfield(p, k), getfield(dp, k))
+    end
+    return p
+end
+
+function copy_to_host!(p::Particles, dp, range::AbstractUnitRange)
+    isempty(range) && return p
+    for k in PARTICLE_STATE
+        copyto!(getfield(p, k), first(range), getfield(dp, k), first(range), length(range))
     end
     return p
 end

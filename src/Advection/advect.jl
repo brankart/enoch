@@ -8,12 +8,18 @@
 # lost immediately.
 # Release times must lie on the clock t_n; releases before the start of the
 # run (in the run direction) are rejected.
+# Tracking duration (max_age_s): a particle whose age t - release_time
+# reaches max_age_s at the end of a step is marked COMPLETED and no longer
+# moves (its position at that time is kept). Default: no limit.
+# Only the particles that can be active are visited at each step when the
+# release times are ordered (src/Advection/release_schedule.jl).
 
 """
     advect!(particles, velocity, grid; timestep_s, duration_s, start_time_s = 0,
             timestepper = "rk4", direction = "forward", mode = "3d",
             boundaries = BoundaryConditions(), diffusion = nothing, callback = nothing,
-            device = nothing, sync_every = 1)
+            device = nothing, sync_every = 1, sync_at = nothing, max_age_s = Inf,
+            step_offset = 0)
 
 Advect `particles` in place. `diffusion` is `nothing` or a `RandomWalk`
 (sub-grid diffusion applied after each deterministic step, src/Advection/diffusion.jl). `velocity` is a `GriddedVelocity` or an
@@ -22,14 +28,20 @@ radius. `callback(particles, t, n)` is called at the start (n = 0, after the
 releases at the start time) and after each step n (time t).
 `device`: `nothing` (CPU, threads) or a device (src/Architectures/devices.jl);
 on a device, `particles` is updated from the device only at steps n
-multiple of `sync_every` and at the end, so the callback sees current
-particles only at those steps.
+multiple of `sync_every` (or, if given, at the steps where `sync_at(n)` is
+true; then only the particles of `recent_range`), at the start and at the
+end, so the callback sees current particles only at those steps.
+`max_age_s`: tracking duration (see the top of the file).
+`step_offset`: added to the step index used as random-number counter of the
+diffusion, so that a run starting `step_offset` steps later on the same
+clock draws the same increments.
 Returns `particles`.
 """
 function advect!(particles::Particles, velocity, grid::CGrid;
                  timestep_s, duration_s, start_time_s = 0.0, timestepper = "rk4",
                  direction = "forward", mode = "3d", boundaries = BoundaryConditions(),
-                 diffusion = nothing, callback = nothing, device = nothing, sync_every = 1)
+                 diffusion = nothing, callback = nothing, device = nothing, sync_every = 1,
+                 sync_at = nothing, max_age_s = Inf, step_offset = 0)
     timestep_s > 0 || throw(ArgumentError("timestep_s must be positive"))
     grid isa CurvilinearCGrid && !(velocity isa GriddedVelocity) &&
         throw(ArgumentError("curvilinear grids need a GriddedVelocity (analytic velocities are lon-lat)"))
@@ -44,6 +56,7 @@ function advect!(particles::Particles, velocity, grid::CGrid;
     mode == "2d" && uses_vertical_diffusion(diffusion) &&
         throw(ArgumentError("vertical diffusion (Kv > 0) is not allowed in 2d mode"))
     sync_every >= 1 || throw(ArgumentError("sync_every must be ≥ 1"))
+    max_age_s > 0 || throw(ArgumentError("max_age_s must be positive"))
 
     nsteps = round(Int, duration_s / timestep_s)
     abs(nsteps * timestep_s - duration_s) <= 1e-9 * max(duration_s, timestep_s) ||
@@ -55,11 +68,14 @@ function advect!(particles::Particles, velocity, grid::CGrid;
         throw(ArgumentError("run interval [$(min(t_start, t_end)), $(max(t_start, t_end))] s " *
                             "not covered by the velocity records"))
     check_release_times(particles, t_start, dt, nsteps)
+    schedule = ReleaseSchedule(particles, t_start, dt; max_age_s)
 
     boundaries = resolve_surface(boundaries, uses_vertical_diffusion(diffusion))
     stepper = Val(Symbol(timestepper))
     three_d = mode == "3d"
-    run = (; stepper, boundaries, diffusion, three_d, t_start, dt, nsteps, callback, sync_every)
+    sync = sync_at === nothing ? (n -> n % sync_every == 0) : sync_at
+    run = (; stepper, boundaries, diffusion, three_d, t_start, dt, nsteps, callback, sync,
+           ranged_sync = sync_at !== nothing, schedule, max_age = Float64(max_age_s), step_offset)
     time_loop() = device === nothing ? run_cpu!(particles, velocity, grid, run) :
                                        run_device!(device, particles, velocity, grid, run)
     # With background reading, the time loop runs in a task of the default
@@ -122,9 +138,9 @@ end
 
 # One time step of particle i. `step` is the index of the step (1-based, used
 # as random-number counter); `t_next` (= t + dt computed from the clock) is
-# the recorded loss time.
+# the recorded loss time; `max_age` the tracking duration [s].
 @inline function step_particle!(p, i, stepper, velocity, grid, bc, diffusion, three_d,
-                                step, t, dt, t_next)
+                                step, t, dt, t_next, max_age)
     f = StateTendency(grid, velocity, three_d)
     @inbounds if p.status[i] == ACTIVE
         x = advance(stepper, f, (p.x[i], p.y[i], p.zs[i]), t, dt)
@@ -140,15 +156,18 @@ end
         if status != ACTIVE
             p.status[i] = status
             p.time_lost[i] = t_next
+        elseif abs(t_next - p.release_time[i]) >= max_age - release_tolerance(dt)
+            p.status[i] = COMPLETED
         end
     end
     return nothing
 end
 
-# Kernel bodies: index first (calling convention of `launch!`).
-step_kernel!(i, p, stepper, velocity, grid, bc, diffusion, three_d, step, t, dt, t_next) =
-    step_particle!(p, i, stepper, velocity, grid, bc, diffusion, three_d, step, t, dt, t_next)
-release_kernel!(i, p, grid, velocity, t, dt) = release_particle!(p, i, grid, velocity, t, dt)
+# Kernel bodies: index first (calling convention of `launch!`); the kernel
+# index j runs over a range of particles starting after `offset`.
+step_kernel!(j, offset, p, stepper, velocity, grid, bc, diffusion, three_d, step, t, dt, t_next, max_age) =
+    step_particle!(p, j + offset, stepper, velocity, grid, bc, diffusion, three_d, step, t, dt, t_next, max_age)
+release_kernel!(j, offset, p, grid, velocity, t, dt) = release_particle!(p, j + offset, grid, velocity, t, dt)
 
 # ---------------------------------------------------------------------------
 # CPU time loop (threads)
@@ -157,25 +176,26 @@ release_kernel!(i, p, grid, velocity, t, dt) = release_particle!(p, i, grid, vel
 # their initial position in the output at t_next, and move from the next
 # step on.
 
-function release!(p::Particles, grid, velocity, t, dt)
-    for i in eachindex(p.id)
+function release!(p::Particles, grid, velocity, t, dt, range = eachindex(p.id))
+    for i in range
         release_particle!(p, i, grid, velocity, t, dt)
     end
     return p
 end
 
 function step_particles!(stepper, p::Particles, velocity, grid, bc, diffusion, three_d,
-                         step, t, dt, t_next)
-    Threads.@threads for i in eachindex(p.id)
-        step_particle!(p, i, stepper, velocity, grid, bc, diffusion, three_d, step, t, dt, t_next)
+                         step, t, dt, t_next, max_age = Inf, range = eachindex(p.id))
+    Threads.@threads for i in range
+        step_particle!(p, i, stepper, velocity, grid, bc, diffusion, three_d, step, t, dt, t_next, max_age)
     end
     return p
 end
 
 function run_cpu!(particles, velocity, grid, r)
     t_start, dt, nsteps, callback = r.t_start, r.dt, r.nsteps, r.callback
+    s = r.schedule
     ensure_window!(velocity, t_start, t_start + (nsteps > 0 ? dt : 0.0))
-    release!(particles, grid, velocity, t_start, dt)
+    release!(particles, grid, velocity, t_start, dt, release_range(s, 0))
     callback === nothing || callback(particles, t_start, 0)
     for n in 0:nsteps-1
         t = t_start + n * dt
@@ -184,8 +204,8 @@ function run_cpu!(particles, velocity, grid, r)
         n + 1 < nsteps && prefetch!(velocity, t + dt, t_start + nsteps * dt)
         t_next = t_start + (n + 1) * dt
         step_particles!(r.stepper, particles, velocity, grid, r.boundaries, r.diffusion, r.three_d,
-                        n + 1, t, dt, t_next)
-        release!(particles, grid, velocity, t_next, dt)
+                        n + 1 + r.step_offset, t, dt, t_next, r.max_age, stepping_range(s, n))
+        release!(particles, grid, velocity, t_next, dt, release_range(s, n + 1))
         callback === nothing || callback(particles, t_next, n + 1)
     end
     return particles
@@ -199,9 +219,12 @@ function run_device!(device, particles, velocity, grid, r)
     dgrid = device_grid(device, grid)
     attach_device!(velocity, device)
     dp = device_particles(device, particles)
-    n = length(particles)
+    s = r.schedule
+    # Kernel over the particles of `range` (contiguous).
+    run_range!(f, range, args...) =
+        isempty(range) || launch!(device, f, length(range), first(range) - 1, args...)
     ensure_window!(velocity, t_start, t_start + (nsteps > 0 ? dt : 0.0))
-    launch!(device, release_kernel!, n, dp, dgrid, kernel_velocity(velocity, dgrid), t_start, dt)
+    run_range!(release_kernel!, release_range(s, 0), dp, dgrid, kernel_velocity(velocity, dgrid), t_start, dt)
     synchronize(device)
     copy_to_host!(particles, dp)
     callback === nothing || callback(particles, t_start, 0)
@@ -211,11 +234,15 @@ function run_device!(device, particles, velocity, grid, r)
         k + 1 < nsteps && prefetch!(velocity, t + dt, t_start + nsteps * dt)
         t_next = t_start + (k + 1) * dt
         kv = kernel_velocity(velocity, dgrid)
-        launch!(device, step_kernel!, n, dp, r.stepper, kv, dgrid, r.boundaries, r.diffusion,
-                r.three_d, k + 1, t, dt, t_next)
-        launch!(device, release_kernel!, n, dp, dgrid, kv, t_next, dt)
+        run_range!(step_kernel!, stepping_range(s, k), dp, r.stepper, kv, dgrid, r.boundaries,
+                   r.diffusion, r.three_d, k + 1 + r.step_offset, t, dt, t_next, r.max_age)
+        run_range!(release_kernel!, release_range(s, k + 1), dp, dgrid, kv, t_next, dt)
         synchronize(device)
-        ((k + 1) % r.sync_every == 0 || k + 1 == nsteps) && copy_to_host!(particles, dp)
+        if k + 1 == nsteps
+            copy_to_host!(particles, dp)
+        elseif r.sync(k + 1)
+            r.ranged_sync ? copy_to_host!(particles, dp, recent_range(s, k + 1)) : copy_to_host!(particles, dp)
+        end
         callback === nothing || callback(particles, t_next, k + 1)
     end
     return particles

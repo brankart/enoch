@@ -26,7 +26,7 @@ from .trajectories import draw_land, source_colors
 def animate(path, grid=None, color="source", max_particles=2000, seed=0, tail=4, fps=8,
             output="animation.gif", extent=None, dpi=110):
     """Write the animation to `output` (.gif or .mp4). Returns the number of frames."""
-    traj = read_trajectories(path)
+    traj = read_trajectories(path, on_common_clock=True)
     if color not in ("source", "none") and color not in traj.tracers:
         raise ValueError(f"tracer '{color}' not found in {path}")
     idx = subsample(traj.lon.shape[0], max_particles, seed)

@@ -1,8 +1,8 @@
 using Enoch: tangent_to_sphere, sphere_to_tangent, great_circle_distance, seed_particles,
              validate_parameters, run_seeding, read_particle_file, RegularLonLatCGrid,
-             write_nemo_mesh_mask, classify_position, ACTIVE
+             write_nemo_mesh_mask, classify_position, ACTIVE, ParameterError
 using Random
-using Statistics: mean, std, cor
+using Statistics: mean, std, var, cor
 
 @testset "seeding" begin
     @testset "tangent-plane maps" begin
@@ -57,6 +57,45 @@ using Statistics: mean, std, cor
         @test_throws ArgumentError seed_particles("gaussian",
             gauss(center_lon_deg = [0.0, 1.0], center_lat_deg = [40.0]), Xoshiro(1); grid = ocean)
         @test_throws ArgumentError seed_particles("gaussian", p, Xoshiro(1))     # no grid
+    end
+
+    @testset "gaussian uniform release over windows" begin
+        n, step = 3000, 1800.0
+        p = gauss(center_lon_deg = [0.0, 5.0], center_lat_deg = [40.0, 41.0], sigma_deg = 0.5,
+                  particles_per_center = n, release = "uniform", release_step_s = step,
+                  release_times_s = [3600.0, 3600.0 + 86400.0, 3600.0 + 3 * 86400.0])
+        s = seed_particles("gaussian", p, Xoshiro(5); grid = ocean)
+        r = s.release_time
+        @test length(r) == 2 * 2n && issorted(r)
+        # Discrete times on the release clock; each window has n per centre.
+        @test all(t -> isinteger((t - 3600.0) / step), r)
+        w1 = r .< 3600.0 + 86400.0
+        @test all(3600.0 .<= r .< 3600.0 + 3 * 86400.0)
+        @test count(w1 .& (s.source .== 1)) == n && count(w1 .& (s.source .== 2)) == n
+        @test count(.!w1 .& (s.source .== 2)) == n
+        # Uniform on the 48 (window 1) and 96 (window 2) release times: every
+        # time used, mean and variance of the discrete uniform law.
+        k1 = (r[w1] .- 3600.0) ./ step
+        @test sort!(unique(k1)) == 0:47
+        @test abs(mean(k1) - 23.5) < 4 * sqrt((48^2 - 1) / 12 / 2n)
+        @test var(k1) ≈ (48^2 - 1) / 12 rtol = 0.05
+        k2 = (r[.!w1] .- (3600.0 + 86400.0)) ./ step
+        @test sort!(unique(k2)) == 0:95 && abs(mean(k2) - 47.5) < 4 * sqrt((96^2 - 1) / 12 / 2n)
+        # Positions: still Gaussian around each centre.
+        tangent = [sphere_to_tangent(5.0, 41.0, λ, φ) for (λ, φ) in zip(s.lon[s.source .== 2], s.lat[s.source .== 2])]
+        @test std(rad2deg.(first.(tangent))) ≈ 0.5 rtol = 0.03
+        # Reproducible; the instant mode is unchanged (same order, no sorting).
+        @test seed_particles("gaussian", p, Xoshiro(5); grid = ocean) == s
+        inst = gauss(center_lon_deg = [0.0, 5.0], center_lat_deg = [40.0, 41.0], sigma_deg = 0.5,
+                     particles_per_center = 2, release_times_s = [7200.0, 3600.0])
+        si = seed_particles("gaussian", inst, Xoshiro(5); grid = ocean)
+        @test si.release_time == [fill(7200.0, 4); fill(3600.0, 4)] && si.source == [1, 1, 2, 2, 1, 1, 2, 2]
+        # Errors: one boundary, decreasing boundaries, window not a multiple of the step.
+        for times in ([0.0], [0.0, -3600.0], [0.0, 4000.0])
+            bad = gauss(release = "uniform", release_step_s = step, release_times_s = times)
+            @test_throws ArgumentError seed_particles("gaussian", bad, Xoshiro(1); grid = ocean)
+        end
+        @test_throws ParameterError gauss(release = "random")
     end
 
     @testset "gaussian truncated by the mask" begin

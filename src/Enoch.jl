@@ -19,7 +19,7 @@ export read_parameters, validate_parameters, describe_parameters, section_kwargs
        velocity, speed, rotation_period, analytic_position,
        generate_vortex,
        Particles, status_counts, NOT_RELEASED, ACTIVE, LOST_COAST, LOST_BOTTOM,
-       LOST_OPEN_BOUNDARY,
+       LOST_OPEN_BOUNDARY, COMPLETED,
        ArrayRecords, ConstantRecords, FieldWindow, GriddedVelocity, AnalyticVelocity,
        velocity_at,
        advect!, BoundaryConditions, RandomWalk, run_vortex_check,
@@ -60,6 +60,7 @@ include("Advection/boundaries.jl")
 include("Advection/croco_boundaries.jl")
 include("Advection/random_numbers.jl")
 include("Advection/diffusion.jl")
+include("Advection/release_schedule.jl")
 include("Advection/advect.jl")
 include("Advection/advection_parameters.jl")
 

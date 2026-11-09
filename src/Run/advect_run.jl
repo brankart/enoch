@@ -13,6 +13,11 @@
 #   parts (`--part K/N`), each written to its own file.
 # Velocity records are read progressively during the run (load =
 # "progressive", default) or all in memory at the start (load = "all").
+# Observations: every output_interval_s from the release of each particle,
+# during the tracking duration ([advection] tracking_duration_s; 0 = until
+# the end of the run). Each (label, member, part) runs from the first
+# release of its particles to the end of their tracking, within the run
+# [start_time_s, start_time_s ± duration_s], on the same time-step clock.
 
 # File patterns of a run that may hold {member} and {timetag}.
 file_patterns(p) = [p["input"]["u_files"], p["input"]["v_files"], p["input"]["w_files"],
@@ -77,7 +82,11 @@ const ADVECT_SCHEMA = ParameterSchema(
             ParameterSpec("files", String, "particles_{label}.nc";
                           description = "particle file pattern; {label} is replaced by each label"),
         ],
-        "advection" => ADVECTION_SPECS,
+        "advection" => [ADVECTION_SPECS;
+                        ParameterSpec("tracking_duration_s", Float64, 0.0; units = "s", bounds = (0, 1e12),
+                                      description = "tracking duration of every particle from its release " *
+                                                    "(multiple of output_interval_s; the particle is then " *
+                                                    "'completed'); 0 = until the end of the run")],
         "boundaries" => BOUNDARY_SPECS,
         "diffusion" => DIFFUSION_SPECS,
         "tracers" => [
@@ -250,14 +259,47 @@ function output_path(params, label, member, part, nparts)
     return joinpath(out["directory"], name * ".nc")
 end
 
-function output_every(params)
+"""
+    output_layout(params) -> (every, nobs, max_age_s)
+
+Time steps between observations, observations per particle, and tracking
+duration [s] (Inf: until the end of the run, whose duration
+output_interval_s must then divide).
+"""
+function output_layout(params)
     adv, out = params["advection"], params["output"]
-    every = round(Int, out["output_interval_s"] / adv["timestep_s"])
-    abs(every * adv["timestep_s"] - out["output_interval_s"]) <= 1e-9 * out["output_interval_s"] ||
+    interval = out["output_interval_s"]
+    every = round(Int, interval / adv["timestep_s"])
+    every >= 1 && abs(every * adv["timestep_s"] - interval) <= 1e-9 * interval ||
         throw(ArgumentError("output_interval_s must be a multiple of timestep_s"))
-    nsteps = round(Int, adv["duration_s"] / adv["timestep_s"])
-    nsteps % every == 0 || throw(ArgumentError("output_interval_s must divide duration_s"))
-    return every, nsteps ÷ every + 1
+    tracking = adv["tracking_duration_s"]
+    if tracking == 0
+        nsteps = round(Int, adv["duration_s"] / adv["timestep_s"])
+        nsteps % every == 0 ||
+            throw(ArgumentError("output_interval_s must divide duration_s (or set tracking_duration_s)"))
+        return every, nsteps ÷ every + 1, Inf
+    end
+    k = round(Int, tracking / interval)
+    k >= 1 && abs(k * interval - tracking) <= 1e-9 * tracking ||
+        throw(ArgumentError("tracking_duration_s must be a multiple of output_interval_s"))
+    return every, k + 1, Float64(tracking)
+end
+
+"""
+    run_steps(schedule, nsteps) -> (n_first, n_last) or nothing
+
+Steps of the run clock (0:nsteps) to advect a particle set: from its first
+release to the end of tracking of its last release, within the run;
+`nothing` if no particle is released during the run.
+"""
+function run_steps(s::ReleaseSchedule, nsteps)
+    released = filter(<=(nsteps), s.step)
+    isempty(released) && return nothing
+    n_first = max(minimum(released), 0)     # releases before the start: rejected by advect!
+    last = maximum(released)
+    n_last = s.max_age_steps == typemax(Int) || last > nsteps - s.max_age_steps ? nsteps :
+             max(last + s.max_age_steps, n_first)
+    return n_first, n_last
 end
 
 # Distribution of the work over the tasks of one parallel launch (e.g. the
@@ -339,7 +381,7 @@ end
 # Advection of the work units (member, part) of one process on `device`.
 function advect_units(params, units, nparts, device, verbose)
     inp, adv = params["input"], params["advection"]
-    every, nobs = output_every(params)
+    every, nobs, max_age_s = output_layout(params)
     grid = run_grid(params)
     bc = boundary_conditions(params["boundaries"])
     if params["diffusion"]["kv_m2_s"] > 0 && params["boundaries"]["surface"] == "clamp"
@@ -375,24 +417,41 @@ function advect_units(params, units, nparts, device, verbose)
                 path = output_path(params, label, member, part, nparts)
                 meta = merge(attributes, Dict{String, Any}("label" => label, "member" => member,
                                                            "part" => "$part/$nparts"))
+                sign = adv["direction"] == "forward" ? 1 : -1
+                dt = sign * adv["timestep_s"]
                 writer = open_trajectory_file(path, particles, nobs; source = seed.source[range],
+                                              obs_interval_s = every * dt,
                                               time_units = "seconds since $origin",
                                               precision = params["output"]["precision"],
                                               deflate_level = params["output"]["deflate_level"],
                                               attributes = meta, overwrite = params["output"]["overwrite"],
                                               tracers = [n => a for (n, a) in zip(tracers.names, tracers.attributes)])
+                # Clock of the run: t_n = start_time_s + n dt, n = 0..nsteps; this
+                # part runs over steps n_first..n_last of it.
+                schedule = ReleaseSchedule(particles, adv["start_time_s"], dt; max_age_s)
+                nsteps = round(Int, adv["duration_s"] / adv["timestep_s"])
+                steps = run_steps(schedule, nsteps)
+                n_first, n_last = steps === nothing ? (nsteps, nsteps) : steps
                 timer = RunTimer(velocity, tracers)
                 progress_s = params["output"]["progress_interval_s"]
-                nsteps = round(Int, adv["duration_s"] / adv["timestep_s"])
-                sign = adv["direction"] == "forward" ? 1 : -1
-                dt_out = sign * every * adv["timestep_s"]
-                t_last = adv["start_time_s"] + sign * adv["duration_s"]
-                function output(p, t, n)
-                    timer.output_s += @elapsed (n % every == 0 &&
-                        record!(writer, p, t, ntracers(tracers) == 0 ? () : sample!(tracers, p, t)))
-                    # Background reading of the tracer records of the next output.
-                    n % every == 0 && n < nsteps && prefetch!(tracers, t + dt_out, t_last)
-                    if verbose && progress_s > 0 && 0 < n < nsteps && time() - timer.last_print >= progress_s
+                t_last = adv["start_time_s"] + n_last * dt
+                last_obs = (nobs - 1) * every
+                done = Ref(0)                       # particles 1..done have all their observations
+                function output(p, t, nloc)
+                    n = n_first + nloc
+                    timer.output_s += @elapsed begin
+                        for (indices, k) in output_groups(schedule, n, every, nobs)
+                            values = ntracers(tracers) == 0 ? () : sample!(tracers, p, t, indices)
+                            record!(writer, p, t, indices, k, values)
+                        end
+                        while done[] < length(p) && schedule.step[done[] + 1] + last_obs <= n
+                            done[] += 1
+                        end
+                        flush_done!(writer, done[])
+                    end
+                    # Background reading of the tracer records of the next steps.
+                    n < n_last && prefetch!(tracers, t + dt, t_last)
+                    if verbose && progress_s > 0 && n_first < n < n_last && time() - timer.last_print >= progress_s
                         timer.last_print = time()
                         println("  $name: step $n/$nsteps, ",
                                 "day $(round(n * adv["timestep_s"] / 86400; digits = 2)) of ",
@@ -400,18 +459,27 @@ function advect_units(params, units, nparts, device, verbose)
                         flush(stdout)
                     end
                 end
+                # Steps where some particle has an observation (device copies).
+                phases = Set(mod(n_i, every) for n_i in schedule.step)
+                has_output(nloc) = mod(n_first + nloc, every) in phases
                 try
-                    advect!(particles, velocity, grid; advection_kwargs(adv)...,
-                            duration_s = adv["duration_s"], boundaries = bc,
-                            diffusion = random_walk(params["diffusion"], member, label),
-                            callback = output, device, sync_every = every)
+                    steps === nothing ||
+                        advect!(particles, velocity, grid; advection_kwargs(adv)...,
+                                start_time_s = adv["start_time_s"] + n_first * dt,
+                                duration_s = (n_last - n_first) * adv["timestep_s"], boundaries = bc,
+                                diffusion = random_walk(params["diffusion"], member, label),
+                                callback = output, device, sync_at = has_output, max_age_s,
+                                step_offset = n_first)
                 finally
                     timer.output_s += @elapsed close_trajectory_file!(writer, particles)
                 end
                 push!(paths, path)
                 if verbose
                     counts = join(("$k: $v" for (k, v) in sort!(collect(status_counts(particles))) if v > 0), ", ")
+                    day(n) = round(n * adv["timestep_s"] / 86400; digits = 2)
                     println("$name: $(length(particles)) particles, ",
+                            steps === nothing ? "no release in the run, " :
+                            "days $(day(n_first))–$(day(n_last)) of the run, ",
                             device === nothing ? "$(Threads.nthreads()) threads, " :
                             "device $(params["compute"]["device"]), ", timing_string(timer), " -> $path ($counts)")
                     flush(stdout)

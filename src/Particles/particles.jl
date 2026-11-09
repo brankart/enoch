@@ -16,12 +16,13 @@ const ACTIVE = Int8(1)
 const LOST_COAST = Int8(2)
 const LOST_BOTTOM = Int8(3)
 const LOST_OPEN_BOUNDARY = Int8(4)
+const COMPLETED = Int8(5)          # tracked for the whole tracking duration, then stopped
 
 const STATUS_NAMES = Dict(NOT_RELEASED => "not_released", ACTIVE => "active",
                           LOST_COAST => "lost_coast", LOST_BOTTOM => "lost_bottom",
-                          LOST_OPEN_BOUNDARY => "lost_open_boundary")
+                          LOST_OPEN_BOUNDARY => "lost_open_boundary", COMPLETED => "completed")
 
-is_lost(status) = status >= LOST_COAST
+is_lost(status) = LOST_COAST <= status <= LOST_OPEN_BOUNDARY
 
 struct Particles
     id :: Vector{Int}

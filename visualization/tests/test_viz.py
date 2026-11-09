@@ -13,7 +13,7 @@ from PIL import Image
 
 from enoch_viz import style
 from enoch_viz.animate import animate
-from enoch_viz.data import read_land_mask, read_trajectories, subsample
+from enoch_viz.data import on_clock, output_clock, read_land_mask, read_trajectories, subsample
 from enoch_viz.trajectories import plot_trajectories, source_colors, track_segments
 
 
@@ -108,6 +108,45 @@ class TestData(unittest.TestCase):
         with Image.open(gif) as im:
             self.assertEqual(im.n_frames, 5)
         animate(self.traj, color="temp", output=gif)
+
+
+def write_age_layout_file(path):
+    """File in the current layout: time(trajectory, obs), observation k at release + k * 3600 s.
+    Particle 0 released at 0 s, particle 1 at 1800 s (between two clock dates),
+    particle 2 at 3600 s and lost after its 2nd observation."""
+    release = np.array([0.0, 1800.0, 3600.0])
+    obs = np.arange(4)
+    time = release[:, None] + 3600.0 * obs[None, :]
+    lon = np.array([[0.0, 1.0, 2.0, 3.0], [10.0, 11.0, 12.0, 13.0], [20.0, 21.0, np.nan, np.nan]])
+    time[np.isnan(lon)] = np.nan
+    xr.Dataset(
+        {"time": (("trajectory", "obs"), time, {"units": "seconds since 2000-01-01 00:00:00"}),
+         "lon": (("trajectory", "obs"), lon), "lat": (("trajectory", "obs"), lon + 40.0),
+         "release_time": (("trajectory",), release),
+         "status": (("trajectory",), np.array([5, 5, 2], dtype=np.int8))},
+        coords={"trajectory": [1, 2, 3]},
+        attrs={"label": "P", "member": 1, "obs_interval_s": 3600.0}).to_netcdf(path)
+
+
+class TestAgeLayout(unittest.TestCase):
+    def test_clock_and_interpolation(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "p.nc")
+            write_age_layout_file(path)
+            by_obs = read_trajectories(path)                    # by observation (age)
+            np.testing.assert_allclose(by_obs.days * 86400.0, 3600.0 * np.arange(4))
+            self.assertEqual(by_obs.lon[1, 0], 10.0)
+            # Clock: dates 0, 3600, ... up to the last observation (12600 s).
+            t = read_trajectories(path, on_common_clock=True)
+            np.testing.assert_allclose(t.days * 86400.0, 3600.0 * np.arange(4))
+            np.testing.assert_allclose(t.lon[0], [0.0, 1.0, 2.0, 3.0])          # exact
+            np.testing.assert_allclose(t.lon[1], [np.nan, 10.5, 11.5, 12.5])    # interpolated
+            np.testing.assert_allclose(t.lon[2], [np.nan, 20.0, 21.0, np.nan])  # lost
+        # Backward runs: negative interval.
+        times = np.array([[0.0, -3600.0]])
+        clock = output_clock(times, -3600.0)
+        np.testing.assert_allclose(clock, [-3600.0, 0.0])
+        np.testing.assert_allclose(on_clock(np.array([[5.0, 6.0]]), times, -3600.0, clock), [[6.0, 5.0]])
 
 
 if __name__ == "__main__":

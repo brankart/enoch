@@ -3,7 +3,9 @@ using Enoch: parse_time_units, expand_file_pattern, NetCDFRecords, load_record!,
              read_grid, validate_parameters, generate_vortex, build_vortex, vortex_field,
              run_seeding, run_advection, read_particle_file, Particles, advect!, GriddedVelocity,
              ConstantRecords, boundary_conditions, part_range, depth_t, depth_w,
-             LOST_COAST, LOST_OPEN_BOUNDARY, ACTIVE, run_files, member_files, ParameterError
+             LOST_COAST, LOST_OPEN_BOUNDARY, ACTIVE, run_files, member_files, ParameterError,
+             COMPLETED, random_walk, run_steps, ReleaseSchedule, write_particle_file,
+             open_trajectory_file, record!, flush_done!, close_trajectory_file!
 
 # Parameters of a small vortex test case written in `dir`.
 function test_vortex_params(dir; rotation = "counterclockwise", records_per_file = 2, nt = 5)
@@ -143,16 +145,26 @@ end
                 @test ds.dim["trajectory"] == 200 && ds.dim["obs"] == 17
                 @test dimnames(ds["lon"]) == ("obs", "trajectory")
                 @test ds["trajectory"].attrib["cf_role"] == "trajectory_id"
-                lon, time = ds["lon"].var[:, :], ds["time"].var[:]
+                lon, lat, time = ds["lon"].var[:, :], ds["lat"].var[:, :], ds["time"].var[:, :]
+                # obs k = (k - 1) output intervals after the release: the last
+                # observation in the run is obs 17 for the release at 0 s and
+                # obs 15 for the release at 21600 s; later ones are empty.
+                last = [r == 0 ? 17 : 15 for r in seedA.release_time]
+                @test count(==(15), last) == 100
                 # Bit-identical to the in-memory run (NaN after a loss).
-                @test isequal(lon[end, :], ifelse.(active, p.lon, NaN))
-                @test isequal(ds["lat"].var[end, :], ifelse.(active, p.lat, NaN))
+                @test isequal([lon[last[i], i] for i in 1:200], ifelse.(active, p.lon, NaN))
+                @test isequal([lat[last[i], i] for i in 1:200], ifelse.(active, p.lat, NaN))
+                @test all(isnan, lon[16:17, 101:200]) && all(isnan, time[16:17, 101:200])
                 @test ds["status"].var[:] == p.status
                 @test isequal(ds["lon_lost"].var[:], ifelse.(active, NaN, p.lon))
-                # Release at 21600 s = obs 3: not before, exactly at the seed position at obs 3.
-                @test all(isnan, lon[1:2, 101:200]) && lon[3, 101:200] == seedA.lon[101:200]
-                @test time == collect(0.0:10800.0:172800.0)            # time(obs), shared
-                @test dimnames(ds["time"]) == ("obs",)
+                # Released at 21600 s: obs 1 at the seed position.
+                @test lon[1, 101:200] == seedA.lon[101:200] && lon[1, 1:100] == seedA.lon[1:100]
+                # time(trajectory, obs) = release + (k - 1) interval where a position exists.
+                @test dimnames(ds["time"]) == ("obs", "trajectory")
+                @test isequal(time, [isnan(lon[k, i]) ? NaN : seedA.release_time[i] + (k - 1) * 10800.0
+                                     for k in 1:17, i in 1:200])
+                @test time[:, 1] == collect(0.0:10800.0:172800.0) && time[1:15, 101] == collect(21600.0:10800.0:172800.0)
+                @test ds.attrib["obs_interval_s"] == 10800.0
                 # The cloud at 2.6°E is resampled away from the land border
                 # (λ > 2.95°): no particle is lost at release.
                 @test all(seedA.lon .< 2.95)
@@ -308,7 +320,7 @@ end
                 read(path, String)
             end
             @test occursin(r"member 1: input fields prepared in [0-9.]+ s \(load = \"all\", storage = \"float64\", background reading (on|off)\)", log)
-            @test occursin(r"member 1, label A: 200 particles, \d+ threads, [0-9.]+ s \(reading [0-9.]+ s, stepping [0-9.]+ s, output [0-9.]+ s(; hidden reading [0-9.]+ s)?\) -> out_verbose/traj_A_m01.nc", log)
+            @test occursin(r"member 1, label A: 200 particles, days 0.0–2.0 of the run, \d+ threads, [0-9.]+ s \(reading [0-9.]+ s, stepping [0-9.]+ s, output [0-9.]+ s(; hidden reading [0-9.]+ s)?\) -> out_verbose/traj_A_m01.nc", log)
             @test occursin("  member 1, label B: step 95/96, day 1.98 of 2.0: ", log)
             @test isequal(NCDataset(d -> d["lon"].var[:, :], "out_all/traj_A_m01.nc"),
                           NCDataset(d -> d["lon"].var[:, :], "out_verbose/traj_A_m01.nc"))
@@ -387,6 +399,138 @@ end
             @test redirect_stderr(() -> Enoch.main(["advect", "advect.toml", "--parts", "2"]), devnull) == 1
             @test redirect_stderr(() -> Enoch.main(["advect", "advect.toml", "--task", "1/2", "--part", "1/2",
                                                     "--parts", "2"]), devnull) == 1
+        end
+    end
+end
+
+@testset "progressive release and tracking duration" begin
+    mktempdir() do dir
+        cd(dir) do
+            write_test_vortex("member01")
+            # Release over 12 h, uniform on the 30-min clock; tracking 12 h.
+            seed = Dict("seeding" => Dict("method" => "gaussian", "label" => "U", "rng_seed" => 2,
+                                          "grid_file" => "member01/vortex_mesh_mask.nc"),
+                        "gaussian" => Dict("center_lon_deg" => [0.0, 1.5], "center_lat_deg" => [45.0, 45.5],
+                                           "sigma_deg" => 0.3, "particles_per_center" => 60,
+                                           "release" => "uniform", "release_step_s" => 1800.0,
+                                           "release_times_s" => [3600.0, 46800.0]))
+            run_seeding(validate_parameters(seed, "seed"); verbose = false)
+            s = read_particle_file("particles_U.nc")
+            @test issorted(s.release_time) && length(s.id) == 120
+
+            raw = Dict("input" => Dict{String, Any}("grid_file" => "member01/vortex_mesh_mask.nc",
+                                                    "u_files" => "member01/vortex_grid_U*.nc",
+                                                    "v_files" => "member01/vortex_grid_V*.nc",
+                                                    "w_files" => "member01/vortex_grid_W*.nc"),
+                       "ensemble" => Dict("members" => [1]),
+                       "particles" => Dict("labels" => ["U"]),
+                       "advection" => Dict("timestep_s" => 1800.0, "duration_s" => 172800.0,
+                                           "tracking_duration_s" => 43200.0),
+                       "diffusion" => Dict("kh_m2_s" => 20.0),
+                       "output" => Dict{String, Any}("directory" => "out", "output_interval_s" => 10800.0))
+            params = validate_parameters(raw, "advect")
+            run_advection(params; verbose = false)
+
+            # Same particles in memory, with the same tracking duration and noise.
+            grid0 = read_grid("member01/vortex_mesh_mask.nc")
+            _, vortex = build_vortex(test_vortex_params("unused"))
+            times = [0.0, 43200.0, 86400.0, 129600.0, 172800.0]
+            src(v) = ConstantRecords(vortex_field(vortex, grid0, v), times)
+            p = Particles(s.lon, s.lat, s.depth; release_time = s.release_time)
+            advect!(p, GriddedVelocity(grid0, src(:u), src(:v), src(:w)), grid0;
+                    timestep_s = 1800.0, duration_s = 172800.0, max_age_s = 43200.0,
+                    diffusion = random_walk(params["diffusion"], 1, "U"))
+            @test count(==(COMPLETED), p.status) > 60 && all(in((COMPLETED, LOST_COAST, LOST_OPEN_BOUNDARY)), p.status)
+
+            NCDataset("out/traj_U_m1.nc") do ds
+                @test ds.dim["obs"] == 5 && ds.dim["trajectory"] == 120
+                lon, time = ds["lon"].var[:, :], ds["time"].var[:, :]
+                @test ds["status"].var[:] == p.status
+                @test occursin("completed", ds["status"].attrib["flag_meanings"])
+                @test lon[1, :] == s.lon                                    # obs 1 at release
+                @test isequal(time, [isnan(lon[k, i]) ? NaN : s.release_time[i] + (k - 1) * 10800.0
+                                     for k in 1:5, i in 1:120])
+                done = p.status .== COMPLETED
+                @test lon[5, done] == p.lon[done] && ds["lat"].var[5, done] == p.lat[done]
+                @test all(isnan, lon[5, .!done]) && all(isnan, ds["time_lost"].var[done])
+                @test ds.attrib["advection.tracking_duration_s"] == 43200.0
+            end
+
+            # Parts run over their own release period only (later start, earlier
+            # end): joined, identical to the full run, diffusion included.
+            @test run_steps(ReleaseSchedule(p, 0.0, 1800.0; max_age_s = 43200.0), 96) ==
+                  (round(Int, minimum(s.release_time) / 1800), round(Int, maximum(s.release_time) / 1800) + 24)
+            parts = [run_advection(params; part = k, nparts = 3, verbose = false)[1] for k in 1:3]
+            full = NCDataset(d -> (d["lon"].var[:, :], d["time"].var[:, :], d["status"].var[:]), "out/traj_U_m1.nc")
+            joined = [NCDataset(d -> (d["lon"].var[:, :], d["time"].var[:, :], d["status"].var[:]), f) for f in parts]
+            @test isequal(full, (reduce(hcat, first.(joined)), reduce(hcat, getindex.(joined, 2)),
+                                 reduce(vcat, last.(joined))))
+            # Without background reading, and on the serial device: identical.
+            raw["input"]["prefetch"] = false
+            raw["output"]["directory"] = "out_noprefetch"
+            run_advection(validate_parameters(raw, "advect"); verbose = false)
+            raw["compute"] = Dict("device" => "serial")
+            raw["output"]["directory"] = "out_serial"
+            run_advection(validate_parameters(raw, "advect"); verbose = false)
+            for d in ("out_noprefetch", "out_serial")
+                @test isequal(full, NCDataset(d -> (d["lon"].var[:, :], d["time"].var[:, :], d["status"].var[:]),
+                                              joinpath(d, "traj_U_m1.nc")))
+            end
+            delete!(raw, "compute")
+
+            # Unordered particle file (reversed): all particles visited, whole
+            # trajectories buffered; same trajectories (no diffusion: the noise
+            # depends on the particle id, renumbered in the file).
+            perm = 120:-1:1
+            write_particle_file("particles_R.nc", (lon = s.lon[perm], lat = s.lat[perm], depth = s.depth[perm],
+                                                   release_time = s.release_time[perm], source = s.source[perm]);
+                                label = "R", time_origin = split(s.time_units, "since ")[2])
+            raw["diffusion"]["kh_m2_s"] = 0.0
+            raw["particles"]["labels"] = ["U", "R"]
+            raw["output"]["directory"] = "out_nodiff"
+            run_advection(validate_parameters(raw, "advect"); verbose = false)
+            read3(f) = NCDataset(d -> (d["lon"].var[:, :], d["depth"].var[:, :], d["time"].var[:, :]), f)
+            u, r = read3("out_nodiff/traj_U_m1.nc"), read3("out_nodiff/traj_R_m1.nc")
+            @test all(isequal(a, b[:, perm]) for (a, b) in zip(u, r))
+
+            # Errors: tracking duration not a multiple of the output interval;
+            # without tracking duration, the output interval must divide the run.
+            raw["advection"]["tracking_duration_s"] = 5400.0
+            @test_throws ArgumentError run_advection(validate_parameters(raw, "advect"); verbose = false)
+            raw["advection"]["tracking_duration_s"] = 0.0
+            raw["advection"]["duration_s"] = 171000.0
+            @test_throws ArgumentError run_advection(validate_parameters(raw, "advect"); verbose = false)
+        end
+    end
+end
+
+@testset "trajectory writer: window of whole trajectories" begin
+    # 6000 particles released one per step, 1100 observations each (one per
+    # step): the buffer grows, and complete trajectories are written in several
+    # blocks while the window moves; values encode (particle, observation).
+    n, nobs = 6000, 1100
+    p = Particles(zeros(n), zeros(n), zeros(n); release_time = 10.0 .* (1:n))
+    p.status .= ACTIVE
+    mktempdir() do dir
+        path = joinpath(dir, "w.nc")
+        w = open_trajectory_file(path, p, nobs; obs_interval_s = 10.0, time_units = "seconds since 2000-01-01")
+        @test !w.by_obs && size(w.lon, 2) < n
+        caps, firsts = Int[], Int[]
+        for step in 1:(n + nobs - 1)
+            for i in max(1, step - nobs + 1):min(n, step)
+                k = step - i + 1
+                p.lon[i] = i + 1e-4 * k
+                record!(w, p, 10.0 * step, [i], k)
+            end
+            flush_done!(w, clamp(step - nobs + 1, 0, n))
+            push!(caps, size(w.lon, 2)); push!(firsts, w.first_col)
+        end
+        @test length(unique(firsts)) > 3 && maximum(caps) < n          # several blocks, never all particles
+        close_trajectory_file!(w, p)
+        NCDataset(path) do ds
+            @test ds["lon"].var[:, :] == [i + 1e-4 * k for k in 1:nobs, i in 1:n]
+            @test ds["time"].var[:, :] == [10.0 * i + 10.0 * (k - 1) for k in 1:nobs, i in 1:n]
+            @test ds.attrib["obs_interval_s"] == 10.0
         end
     end
 end

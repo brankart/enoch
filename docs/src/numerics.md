@@ -170,6 +170,18 @@ release time (release times must lie on the clock; releases before the
 start of the run are rejected). A particle released on land or outside the
 domain is lost immediately.
 
+**Tracking duration** (`[advection] tracking_duration_s` = D > 0): at the end
+of the step at which its age t − release_time reaches D, a particle that is
+still active gets the status `completed` and no longer moves. Its position
+at that time is its last observation. A particle lost during that same step
+keeps its loss status.
+
+**Run interval:** each (label, member, part) is advected from the first
+release of its particles to the end of tracking of its last release. That
+interval lies within [start_time_s, start_time_s ± duration_s] and uses the
+same clock t_n. The trajectory of a particle does not depend on this
+interval, nor on the other particles of the part.
+
 ## Sub-grid diffusion (`[diffusion]`, `src/Advection/diffusion.jl`)
 
 Random walk, Itô form, depth z positive downward:
@@ -190,8 +202,9 @@ walk is used backward in time.
 
 Random numbers are counter-based: ξ is a function of (seed, member, label,
 particle id, step, component) only (SplitMix64 finaliser, Steele et al.
-2014; Box-Muller). Runs are bit-reproducible whatever the threads, parts or
-particle order. Members get independent noise unless
+2014; Box-Muller). `step` is the index of the step on the clock starting at
+`start_time_s`, whatever the run interval of a part. Runs are therefore
+bit-reproducible whatever the threads, parts or particle order. Members get independent noise unless
 `same_noise_for_all_members = true`.
 
 With Kv > 0 the surface is reflecting by default (`surface = "auto"`):

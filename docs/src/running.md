@@ -26,6 +26,38 @@ and time axis as the velocity).
 The same particle file is used for every member, so that differences
 between members come from the velocity fields only.
 
+**Observations and tracking duration:**
+- **Observations:** each particle is observed every `output_interval_s`
+  from its release (obs 1 = release, see [file_formats.md](file_formats.md)).
+- **Tracking duration:** with `[advection] tracking_duration_s` = D > 0,
+  each particle is advected for D, then gets the status `completed`. With
+  D = 0 (default), it is tracked until the end of the run.
+- **End of the run:** a particle released less than D before
+  `start_time_s + duration_s` is tracked until then only.
+  `duration_s` must not go beyond the velocity files.
+- **Run interval:** each (label, member, part) runs only from the first
+  release of its particles to the end of their tracking (shown in the log
+  line: "days a–b of the run").
+
+**Progressive releases** (Gaussian seeding with `release = "uniform"`,
+[seeding.md](seeding.md)):
+- **Visited particles:** the particle file is sorted by release time, so
+  each step visits only the particles in flight. These are the particles
+  released during the last D, a contiguous index range.
+- **Parts:** with `--part K/N` or `--parts P`, each part holds a block of
+  release times. It therefore reads only the records of its own period.
+  Example: with 36 monthly windows, `--parts 36` gives about one month plus
+  D per part.
+- **Same results:** a file not sorted by release time gives the same
+  trajectories, with more work: every particle is visited at every step,
+  and the output buffer may hold all trajectories (warning above 4 GiB).
+- **Measured on SWIO** (60 000 particles released over 6 days, D = 3 days,
+  member 2, 3 threads): stepping takes 2.4 s with the sorted file and 3.7 s
+  with the same particles in reverse order.
+  - The gain grows with the ratio of all particles to particles in flight.
+    That ratio is about 18 for 10⁶ particles a month over 3 years with
+    D = 2 months.
+
 `load = "all"` reads every record of the files, whatever the run
 duration: with yearly files (366 daily records of 10.8 M points, 87 MB
 each in memory) this is about 32 GB per 3-D variable. Keep the default

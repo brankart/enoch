@@ -13,5 +13,5 @@ Date: 2026-11-06.
 | Independent noise per member by default, `same_noise_for_all_members` option | INSTRUCT6 | approved |
 | Backward diffusion: same random walk; refinements postponed | INSTRUCT6 | approved |
 | Tracers sampled at output times only, with mask-aware trilinear interpolation (NaN if only land) | Land zeros would bias values near coasts | proposed |
-| Trajectory files: time(obs) | INSTRUCT5 | approved |
+| Trajectory files: time(obs) | INSTRUCT5 | approved; replaced by time(trajectory, obs), see 0008 |
 | Gaussian seeding truncated by the mask (rejection sampling) | INSTRUCT5 | approved |

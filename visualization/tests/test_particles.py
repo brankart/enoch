@@ -166,6 +166,25 @@ class TestParticles(unittest.TestCase):
             self.assertTrue(np.isnan(lon[member == 2][:, :2]).all())
             self.assertTrue(np.isnan(lon[member == 1][:, 3:]).all())
 
+    def test_age_layout_parts(self):
+        """Current layout (time(trajectory, obs)): two parts released at different
+        times, one in the middle of a clock interval, joined on the common clock."""
+        with tempfile.TemporaryDirectory() as d:
+            for k, (release, ids) in enumerate(((0.0, [1, 2]), (5400.0, [3, 4])), start=1):
+                obs = np.arange(3)
+                time = np.full((2, 3), release) + 3600.0 * obs
+                lon = np.array([[1.0 + 0.1 * i + 0.01 * o for o in obs] for i in ids])
+                xr.Dataset({"time": (("trajectory", "obs"), time, {"units": "seconds since 2000-01-01"}),
+                            "lon": (("trajectory", "obs"), lon), "lat": (("trajectory", "obs"), lon + 44)},
+                           coords={"trajectory": ids},
+                           attrs={"label": "P", "member": 1, "part": f"{k}/2",
+                                  "obs_interval_s": 3600.0}).to_netcdf(os.path.join(d, f"p{k}.nc"))
+            groups, _, times = prepare([d])
+            np.testing.assert_allclose(times, 3600.0 * np.arange(4))      # up to 5400 + 7200
+            lon = groups[0].lon
+            np.testing.assert_allclose(lon[0], [1.1, 1.11, 1.12, np.nan], atol=1e-6)
+            np.testing.assert_allclose(lon[2], [np.nan, np.nan, 1.305, 1.315], atol=1e-6)
+
     def test_figures(self):
         gif = os.path.join(self.dir.name, "p.gif")
         drawn = particle_figure(paths=[self.out], grid=self.mesh, output=gif)

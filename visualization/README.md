@@ -38,7 +38,8 @@ python -m enoch_viz.trajectories traj_A_m1.nc traj_A_m2.nc --grid mesh_mask.nc \
 python -m enoch_viz.animate traj_A_m1.nc --grid mesh_mask.nc --tail 4 --fps 8 -o anim.gif
 ```
 
-One frame per output time; `.mp4` needs ffmpeg (not required for `.gif`).
+One frame per output time (dates of a regular clock, see below); `.mp4` needs
+ffmpeg (not required for `.gif`).
 
 ## Particles of several members (animation)
 
@@ -49,9 +50,22 @@ python -m enoch_viz.particles work/output --members 1 2 --labels sites \
 python -m enoch_viz.particles work/output --frame 24 -o day3.png  # one frame
 ```
 
-One frame per output time: every particle present at that time (released and
-not lost) is a dot, coloured by its member; the model land is shaded light grey
-and the model coastline (edges between land and ocean cells) drawn in black.
+One frame per date of a regular clock: every particle present at that date
+(released, and not lost or completed) is a dot, coloured by its member; the
+model land is shaded light grey and the model coastline (edges between land and
+ocean cells) drawn in black.
+
+**Dates of the frames.** In the trajectory files, observation k of a particle
+is k output intervals after its own release (`time(trajectory, obs)`).
+- **Clock:** the animations use a regular clock with the output interval,
+  from the first observation of all the files read.
+- **Positions:** a particle whose observations fall on that clock is drawn at
+  its exact position. A particle released between two clock dates (uniform
+  release on the time-step clock) is drawn at a position interpolated
+  linearly in time between its two observations around the date. This is for
+  display only; the files keep the exact observations.
+- **Older files:** files written before this layout (`time(obs)`) are read
+  too.
 
 | Option | Default | Meaning |
 |---|---|---|
