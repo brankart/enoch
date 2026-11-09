@@ -12,7 +12,8 @@ Core code in Julia; visualization tools in Python (`visualization/`).
 - advection of labelled particle sets for every ensemble member: linear
   interpolation of C-grid velocities read from NEMO files (regular lon-lat
   and curvilinear grids such as MED12, partial bottom cells) and CROCO files
-  (s-coordinates, free surface, ω), file sequences, progressive loading,
+  (s-coordinates, free surface, ω), file sequences (one file per member
+  and period: `{member}` and `{timetag}` in file names), progressive loading,
   Euler/RK2/RK4,
   forward/backward, 2D/3D, boundary behaviour, threads, particle parts,
   background reading of the records, optional Float32 storage;

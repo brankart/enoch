@@ -65,9 +65,38 @@ configurable and must be checked against real files.
 - **Velocity** (`u_files`, `v_files`, `w_files`): path patterns where
   `{member}` is replaced by the member number (zero-padded to
   `member_digits`) and `*` (file names only) matches a sequence of files,
-  taken in name order. Variables `u_var`, `v_var`, `w_var` with dimensions
+  taken in name order. `{timetag}` is replaced in turn by each tag of
+  `time_tags`, and the files of the tags are joined in the order of the
+  list (see below). Variables `u_var`, `v_var`, `w_var` with dimensions
   (x, y, z, time) in Julia order, i.e. (time, z, y, x) in ncdump; 2-D
   variables (x, y, time) such as `zeta` are also read.
+- **Files split in time** (`{timetag}`): model output is often one file
+  per member and per period, e.g. `001file2017.nc`, `001file2018.nc`,
+  `002file2017.nc`, … Write the pattern with both tags and list the tags
+  in time order:
+
+  ```toml
+  [input]
+  u_files   = "data/{member}file{timetag}.nc"
+  time_tags = ["2017", "2018"]
+
+  [ensemble]
+  members = [1, 2]
+  member_digits = 3
+  ```
+
+  - Member 1 then reads `data/001file2017.nc`, then `data/001file2018.nc`,
+    as one time axis, and particles cross from one file to the next.
+  - The list gives the order, not the names: tags such as
+    `["jan", "feb", "mar"]` are taken in that order.
+  - A `*` may follow the tag (`{timetag}_*.nc`): the files of one tag are
+    then taken in name order.
+  - Tags apply to every pattern that contains `{timetag}` (velocity and
+    tracers); a pattern without it is read as before. The tags must be
+    non-empty and distinct; a `{timetag}` without tags, or tags with no
+    `{timetag}`, is an error.
+  - The file of every tag must exist, and times must increase from one
+    file to the next; otherwise the error names the two files.
 - **Time**: `time_var` with CF units `<seconds|minutes|hours|days> since
   <origin>`; converted to seconds since origin; times must increase strictly
   across the sequence. u, v and w must have the same records and origin.

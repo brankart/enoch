@@ -117,8 +117,11 @@ function NetCDFRecords(files, varname; time_var = "time_counter")
             end
         end
     end
-    issorted(times; lt = <=) ||
-        throw(ArgumentError("times of '$varname' are not strictly increasing across files $(files)"))
+    k = findfirst(i -> times[i] <= times[i - 1], 2:length(times))
+    k === nothing || throw(ArgumentError(
+        "times of '$varname' are not strictly increasing: record $(local_index[k + 1]) of " *
+        "$(files[file_index[k + 1]]) is not after record $(local_index[k]) of $(files[file_index[k]]) " *
+        "(check the order of the files, or of [input] time_tags)"))
     return NetCDFRecords(collect(String, files), String(varname), file_index, local_index, times,
                          origin, size3, attributes, OpenNetCDFFile(0, nothing, nothing))
 end

@@ -3,7 +3,7 @@ using Enoch: parse_time_units, expand_file_pattern, NetCDFRecords, load_record!,
              read_grid, validate_parameters, generate_vortex, build_vortex, vortex_field,
              run_seeding, run_advection, read_particle_file, Particles, advect!, GriddedVelocity,
              ConstantRecords, boundary_conditions, part_range, depth_t, depth_w,
-             LOST_COAST, LOST_OPEN_BOUNDARY, ACTIVE
+             LOST_COAST, LOST_OPEN_BOUNDARY, ACTIVE, run_files, member_files, ParameterError
 
 # Parameters of a small vortex test case written in `dir`.
 function test_vortex_params(dir; rotation = "counterclockwise", records_per_file = 2, nt = 5)
@@ -205,6 +205,63 @@ end
             end
             delete!(raw, "compute")
             raw["input"]["load"] = "all"
+
+            # {timetag}: the 3 files of member 1 renamed <member>vortex_<field>_<tag>.nc
+            # with tags whose name order (feb, jan, mar) differs from the time
+            # order: the tags give the order, and the files are identical.
+            mkpath("tagged")
+            for f in ("U", "V", "W"), (n, tag) in enumerate(("jan", "feb", "mar"))
+                cp("member01/vortex_grid_$(f)_000$(n).nc", "tagged/01vortex_$(f)_$(tag).nc")
+            end
+            tagged = deepcopy(raw)
+            for f in ("u", "v", "w")
+                tagged["input"]["$(f)_files"] = "tagged/{member}vortex_$(uppercase(f))_{timetag}.nc"
+            end
+            tagged["input"]["time_tags"] = ["jan", "feb", "mar"]
+            tagged["ensemble"]["members"] = [1]
+            tagged["output"]["directory"] = "out_tagged"
+            tp = validate_parameters(tagged, "advect")
+            @test run_files(tp, tp["input"]["u_files"], 1) ==
+                  ["tagged/01vortex_U_jan.nc", "tagged/01vortex_U_feb.nc", "tagged/01vortex_U_mar.nc"]
+            run_advection(tp; verbose = false)
+            same_tracks(a, b) = isequal(
+                NCDataset(d -> (d["lon"].var[:, :], d["lat"].var[:, :], d["depth"].var[:, :], d["status"].var[:]), a),
+                NCDataset(d -> (d["lon"].var[:, :], d["lat"].var[:, :], d["depth"].var[:, :], d["status"].var[:]), b))
+            for f in ("traj_A_m01.nc", "traj_B_m01.nc")
+                @test same_tracks(joinpath("out", f), joinpath("out_tagged", f))
+            end
+            NCDataset(d -> @test(d.attrib["input.time_tags"] == "jan, feb, mar"), "out_tagged/traj_A_m01.nc")
+            # Tags in name order: times decrease from jan to feb; the error names the files.
+            tagged["input"]["time_tags"] = ["feb", "jan", "mar"]
+            err = try run_advection(validate_parameters(tagged, "advect"); verbose = false); nothing catch e; e end
+            @test err isa ArgumentError && occursin("01vortex_U_jan.nc", err.msg) && occursin("time_tags", err.msg)
+            # '*' after the tag: several files per tag, in name order within a tag.
+            mkpath("tagged2")
+            for f in ("U", "V", "W"), (n, name) in enumerate(("y1_a", "y1_b", "y2_a"))
+                cp("member01/vortex_grid_$(f)_000$(n).nc", "tagged2/01vortex_$(f)_$(name).nc")
+            end
+            for f in ("u", "v", "w")
+                tagged["input"]["$(f)_files"] = "tagged2/{member}vortex_$(uppercase(f))_{timetag}_*.nc"
+            end
+            tagged["input"]["time_tags"] = ["y1", "y2"]
+            tagged["output"]["overwrite"] = true
+            tp = validate_parameters(tagged, "advect")
+            @test run_files(tp, tp["input"]["w_files"], 1) ==
+                  ["tagged2/01vortex_W_y1_a.nc", "tagged2/01vortex_W_y1_b.nc", "tagged2/01vortex_W_y2_a.nc"]
+            run_advection(tp; verbose = false)
+            @test same_tracks("out/traj_A_m01.nc", "out_tagged/traj_A_m01.nc")
+            # Missing file of a tag; inconsistent parameters.
+            tagged["input"]["time_tags"] = ["y1", "y3"]
+            @test_throws ArgumentError run_advection(validate_parameters(tagged, "advect"); verbose = false)
+            for tags in (String[], ["y1", "y1"], ["y1", ""])
+                tagged["input"]["time_tags"] = tags
+                @test_throws ParameterError validate_parameters(tagged, "advect")
+            end
+            untagged = deepcopy(raw)
+            untagged["input"]["time_tags"] = ["y1"]          # tags without {timetag}
+            @test_throws ParameterError validate_parameters(untagged, "advect")
+            @test_throws ArgumentError member_files("x_{timetag}.nc", 1, 0)
+            @test member_files("tagged/{member}vortex_U_jan.nc", 1, 2, ["unused"]) == ["tagged/01vortex_U_jan.nc"]
 
             l1 = NCDataset(d -> d["lon"].var[end, :], "out/traj_A_m01.nc")
             l2 = NCDataset(d -> d["lon"].var[end, :], "out/traj_A_m02.nc")

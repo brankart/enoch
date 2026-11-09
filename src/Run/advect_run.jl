@@ -3,7 +3,9 @@
 #
 # Organisation (PROJECT.md):
 # - the grid is read once; for each member the velocity files are opened
-#   (paths: patterns where {member} is replaced, '*' allowed in file names);
+#   (paths: patterns where {member} is replaced, '*' allowed in file names,
+#   and {timetag} replaced in turn by each tag of [input] time_tags, which
+#   gives the order of the files in time);
 # - labels are run sequentially with the same velocity of the member;
 # - the same particle file of a label is used for all members;
 # - a member can be selected (`--member M`) so that one process per member
@@ -11,6 +13,20 @@
 #   parts (`--part K/N`), each written to its own file.
 # Velocity records are read progressively during the run (load =
 # "progressive", default) or all in memory at the start (load = "all").
+
+# File patterns of a run that may hold {member} and {timetag}.
+file_patterns(p) = [p["input"]["u_files"], p["input"]["v_files"], p["input"]["w_files"],
+                    p["tracers"]["files"]...]
+
+function check_time_tags(p)
+    tags, patterns = p["input"]["time_tags"], file_patterns(p)
+    uses = any(occursin("{timetag}", f) for f in patterns)
+    uses && isempty(tags) && return "a file pattern contains {timetag} but [input] time_tags is empty"
+    !uses && !isempty(tags) && return "[input] time_tags is given but no file pattern contains {timetag}"
+    any(isempty, tags) && return "[input] time_tags contains an empty tag"
+    allunique(tags) || return "[input] time_tags contains duplicate tags"
+    return nothing
+end
 
 const ADVECT_SCHEMA = ParameterSchema(
     "advect",
@@ -24,10 +40,13 @@ const ADVECT_SCHEMA = ParameterSchema(
             ParameterSpec("earth_radius_m", Float64, DEFAULT_EARTH_RADIUS_M; units = "m",
                           bounds = (1, 1e8), description = "radius of the sphere (default: NEMO value)"),
             ParameterSpec("u_files", String, REQUIRED;
-                          description = "u files: path pattern with optional {member} and '*' in the file name"),
+                          description = "u files: path pattern with optional {member}, {timetag} and '*' in the file name"),
             ParameterSpec("v_files", String, REQUIRED; description = "v files (same rules)"),
             ParameterSpec("w_files", String, REQUIRED;
                           description = "w files (same rules); croco: files holding omega and zeta"),
+            ParameterSpec("time_tags", Vector{String}, String[];
+                          description = "tags replacing {timetag} in the file patterns, in time order " *
+                                        "(e.g. [\"2017\", \"2018\"]): one file sequence per tag, joined in this order"),
             ParameterSpec("u_var", String, "uo"; description = "name of the eastward velocity variable"),
             ParameterSpec("v_var", String, "vo"; description = "name of the northward velocity variable"),
             ParameterSpec("w_var", String, "wo";
@@ -98,6 +117,7 @@ const ADVECT_SCHEMA = ParameterSchema(
              "[particles] labels may only contain letters, digits, '_', '.', '-'",
         p -> occursin(r"^[A-Za-z0-9_.-]+$", p["output"]["prefix"]) ? nothing :
              "[output] prefix may only contain letters, digits, '_', '.', '-'",
+        check_time_tags,
     ],
 )
 
@@ -105,8 +125,27 @@ register_schema!(ADVECT_SCHEMA)
 
 member_string(member, digits) = digits == 0 ? string(member) : lpad(member, digits, '0')
 
-member_files(pattern, member, digits) =
-    expand_file_pattern(replace(pattern, "{member}" => member_string(member, digits)))
+"""
+    member_files(pattern, member, digits, time_tags = String[]) -> Vector{String}
+
+Files of one member: `{member}` is replaced by the member number (zero-padded
+to `digits`). If the pattern contains `{timetag}`, it is replaced in turn by
+each tag of `time_tags`, and the files of each tag (one file, or several
+with `*`, in name order) are joined in the order of the tags. A pattern
+without `{timetag}` gives one sequence in name order.
+"""
+function member_files(pattern, member, digits, time_tags = String[])
+    pattern = replace(pattern, "{member}" => member_string(member, digits))
+    occursin("{timetag}", pattern) || return expand_file_pattern(pattern)
+    isempty(time_tags) && throw(ArgumentError("$pattern contains {timetag} but no time tag is given"))
+    files = reduce(vcat, [expand_file_pattern(replace(pattern, "{timetag}" => t)) for t in time_tags])
+    allunique(files) || throw(ArgumentError("$pattern: the time tags give the same file more than once"))
+    return files
+end
+
+"""Files of one member for a file pattern of the `advect` parameters."""
+run_files(params, pattern, member) =
+    member_files(pattern, member, params["ensemble"]["member_digits"], params["input"]["time_tags"])
 
 """
     member_velocity(params, grid, member) -> GriddedVelocity
@@ -114,8 +153,8 @@ member_files(pattern, member, digits) =
 Velocity of one ensemble member, with the time window sized for the time step.
 """
 function member_velocity(params, grid::CrocoGrid, member)
-    inp, digits = params["input"], params["ensemble"]["member_digits"]
-    files(key) = member_files(inp[key], member, digits)
+    inp = params["input"]
+    files(key) = run_files(params, inp[key], member)
     sources = [NetCDFRecords(files("u_files"), inp["u_var"]; time_var = inp["time_var"]),
                NetCDFRecords(files("v_files"), inp["v_var"]; time_var = inp["time_var"]),
                NetCDFRecords(files("w_files"), inp["w_var"]; time_var = inp["time_var"]),
@@ -140,16 +179,16 @@ function run_grid(params)
     vertical_file = inp["vertical_file"]
     if inp["grid_type"] == "croco" && isempty(vertical_file)
         m = first(params["ensemble"]["members"])
-        vertical_file = first(member_files(inp["w_files"], m, params["ensemble"]["member_digits"]))
+        vertical_file = first(run_files(params, inp["w_files"], m))
     end
     return read_grid(inp["grid_file"]; grid_type = inp["grid_type"],
                      earth_radius_m = inp["earth_radius_m"], vertical_file)
 end
 
 function member_velocity(params, grid, member)
-    inp, digits = params["input"], params["ensemble"]["member_digits"]
+    inp = params["input"]
     sources = map((("u_files", "u_var"), ("v_files", "v_var"), ("w_files", "w_var"))) do (f, v)
-        NetCDFRecords(member_files(inp[f], member, digits), inp[v]; time_var = inp["time_var"])
+        NetCDFRecords(run_files(params, inp[f], member), inp[v]; time_var = inp["time_var"])
     end
     origins = unique(s.time_origin for s in sources)
     length(origins) == 1 ||
@@ -172,9 +211,8 @@ Tracer fields of one member (same time origin as the velocity).
 """
 function member_tracers(params, grid, member, origin)
     tr, inp = params["tracers"], params["input"]
-    digits = params["ensemble"]["member_digits"]
     sources = map(zip(tr["names"], tr["files"])) do (name, pattern)
-        s = NetCDFRecords(member_files(pattern, member, digits), name; time_var = inp["time_var"])
+        s = NetCDFRecords(run_files(params, pattern, member), name; time_var = inp["time_var"])
         s.time_origin == origin ||
             throw(ArgumentError("tracer $name: time origin \"$(s.time_origin)\" differs from velocity \"$origin\""))
         s

@@ -9,7 +9,9 @@ launch `enoch advect <config.toml> --distribute [--parts P] [--member M]`
 
 1. The grid file is read once.
 2. For each ensemble member of `[ensemble] members` (or only `M`):
-   the u, v, w files of the member are opened (patterns with `{member}`),
+   the u, v, w files of the member are opened (patterns with `{member}`,
+   and `{timetag}` for files split in time, see
+   [file_formats.md](file_formats.md)),
    and read progressively in time (`load = "progressive"`, default) or
    entirely at the start (`load = "all"`).
 3. For each label of `[particles] labels`, in order: the particle file is
@@ -18,7 +20,7 @@ launch `enoch advect <config.toml> --distribute [--parts P] [--member M]`
 
 Options: `[diffusion]` (sub-grid random walk with constant Kh, Kv; use
 `[boundaries] surface = "reflect"` with Kv > 0), `[tracers]` (variables and
-file patterns of tracers sampled at output times, same `{member}`/`*` rules
+file patterns of tracers sampled at output times, same `{member}`/`{timetag}`/`*` rules
 and time axis as the velocity).
 
 The same particle file is used for every member, so that differences
