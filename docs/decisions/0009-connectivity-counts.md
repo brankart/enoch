@@ -5,6 +5,7 @@ Date: 2026-11-11.
 | Decision | Rationale | Status |
 |---|---|---|
 | Destinations: disjoint blocks of `cell_block` × `cell_block` model T cells; a particle reaches a block when it enters one of its ocean cells | A partition (fractions over destinations add up), cheaper than overlapping disks around every node (report-ICONNECT1 §2) | approved (ICONNECT1a) |
+| Several block sizes in one pass (`cell_block = [1, 3, ...]`): cells crossed mapped to their block at each size, first arrival per size | First arrival in a block cannot be aggregated from cell counts afterwards (a particle is counted in every cell it crosses); extra sizes cost ~6 % | approved (after ICONNECT1a) |
 | Store counts by release bin and delay bin (`first_arrival`, `released`, `lost`, `incomplete`); source windows, cumulative values and confidence intervals computed when read | Exact information at the volume of one array; any window dt_o (multiple of the bin) chosen afterwards | approved (ICONNECT1a) |
 | Offline detection along segments between observations (straight in grid index space, uniform in time), plus the path to the loss position | Points miss passages (daily displacement ≈ 1.5 cells on SWIO) | approved (ICONNECT1a) |
 | Occupancy at ages k × delay_bin_s as an option | Dispersal kernel at fixed age, almost free in the same loop | approved (ICONNECT1a) |

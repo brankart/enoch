@@ -13,8 +13,15 @@
 
 ## Definitions
 
-- **Destination:** a block of `cell_block` × `cell_block` model T cells
-  (`cell_block = 1`: the model cells). Destinations are disjoint.
+- **Destination:** a block of n × n model T cells (n = 1: the model cells).
+  Destinations of one size are disjoint.
+  - **Several sizes in one pass:** `cell_block = [1, 3, 10]` gives one set of
+    variables per size n (suffix `_b<n>`).
+  - The path is followed once at model-cell resolution, and each ocean cell
+    crossed is mapped to its block at every size, each size with its own
+    first-arrival marks.
+  - The counts of each size are therefore exact first arrivals in its
+    blocks.
   - A particle reaches a destination when it enters one of its **ocean**
     cells.
   - Cells are unit squares around the T points in fractional grid indices.
@@ -59,18 +66,35 @@
   step would be used, with the same functions (`segment_cells`,
   `state_cell_coordinates`).
 
+### Aggregation after the computation
+
+| Aggregation | Exact? | Why |
+|---|---|---|
+| Over release bins (source windows) | yes | each particle is in one bin |
+| Over delay bins (cumulative) | yes | each first arrival is in one delay bin |
+| `occupancy` over cells | yes | a particle is in one cell at a given age |
+| `first_arrival` over cells | **no** | a particle crossing several cells of a region is counted once per cell. The sum overestimates the connectivity of the region; the maximum over its cells underestimates it |
+
+- **Measured overestimate:** on a SWIO file (30 days), a particle reaches on
+  average 46.6 model cells, 16.2 blocks of 3 × 3 and 5.5 blocks of
+  10 × 10. Summing cell counts would overestimate the connectivity of
+  3 × 3 blocks by about 3 times.
+- **To get coarser maps:** compute the block sizes needed in the same pass.
+  Regions of other shapes (polygons, coastline stretches) must also be
+  destinations during the computation. That option is postponed.
+
 ### Counts stored (no fractions, no confidence intervals)
 
 | Variable | Dimensions (Julia order) | Meaning |
 |---|---|---|
-| `first_arrival` | (x, y, release, delay) Int32 | particles of release bin b with first arrival in d in delay bin a |
-| `occupancy` | (x, y, release, delay) Int32 | (option) particles of bin b in d at age `delay_end` |
+| `first_arrival_b<n>` | (x_b<n>, y_b<n>, release, delay) Int32 | particles of release bin b with first arrival in destination d (n × n cells) in delay bin a |
+| `occupancy_b<n>` | (x_b<n>, y_b<n>, release, delay) Int32 | (option) particles of bin b in d at age `delay_end` |
 | `released` | (release) | particles released in the bin |
 | `lost` | (release, delay) | particles lost (coast, bottom, open boundary) with a loss delay in the bin |
 | `incomplete` | (release) | particles followed for less than dt_max without being lost (end of the run): their later arrivals are missing |
 | `release_start`, `release_end` | (release) | bin limits, time units of the trajectories |
 | `delay_end` | (delay) | upper bound of the delay bin [s] |
-| `lon`, `lat`, `ocean_cells` | (x, y) | mean position of the T points of the destination, number of ocean cells |
+| `lon_b<n>`, `lat_b<n>`, `ocean_cells_b<n>` | (x_b<n>, y_b<n>) | mean position of the T points of the destination, number of ocean cells |
 
 - **Global attributes:** member, label, input files, the `[connectivity]`
   parameters, the run attributes of the trajectories, and
@@ -118,10 +142,13 @@
 
   - Counting costs about 0.3 µs per segment; this file gives 47 first
     arrivals per particle.
+  - Counting block sizes [1, 3, 10] instead of [1] takes 5.8 s instead of
+    5.5 s (1 thread).
   - Expected for one member of the 180-day run: 64 files × 6 times more
     segments, about 0.6 core-hours of counting, plus reading the
     trajectories.
 - **Memory of the totals:** destinations × release bins × delay bins × 4
-  bytes, doubled with occupancy. For the SWIO grid with 219 bins of 5 days
+  bytes, summed over the block sizes, doubled with occupancy. A block size
+  n adds about 1/n² of the model-cell memory. For the SWIO grid with 219 bins of 5 days
   and 36 delay bins, that is 6.8 GB (13.7 GB with occupancy) per process.
   The output file is compressed.

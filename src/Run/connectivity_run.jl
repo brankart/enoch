@@ -36,8 +36,9 @@ const CONNECTIVITY_SCHEMA = ParameterSchema(
         "connectivity" => [
             ParameterSpec("destination", String, "cells"; allowed = ["cells"],
                           description = "destinations: disjoint blocks of model cells"),
-            ParameterSpec("cell_block", Int, 1; bounds = (1, 10^4),
-                          description = "destination = block of cell_block × cell_block model T cells (ocean cells only)"),
+            ParameterSpec("cell_block", Vector{Int}, [1]; bounds = (1, 10^4),
+                          description = "block sizes n, counted in one pass: destination = block of n × n model " *
+                                        "T cells (ocean cells only); e.g. [1, 3, 10]; output variables *_b<n>"),
             ParameterSpec("detection", String, "segments"; allowed = ["segments", "points"],
                           description = "segments: cells crossed between two observations (straight in grid " *
                                         "index space, uniform in time); points: cells of the observed positions only"),
@@ -65,6 +66,8 @@ const CONNECTIVITY_SCHEMA = ParameterSchema(
     checks = [
         p -> isempty(p["ensemble"]["members"]) ? "[ensemble] members is empty" : nothing,
         p -> isempty(p["particles"]["labels"]) ? "[particles] labels is empty" : nothing,
+        p -> isempty(p["connectivity"]["cell_block"]) ? "[connectivity] cell_block is empty" :
+             allunique(p["connectivity"]["cell_block"]) ? nothing : "[connectivity] cell_block values must be distinct",
         p -> occursin(r"^[A-Za-z0-9_.-]+$", p["output"]["prefix"]) ? nothing :
              "[output] prefix may only contain letters, digits, '_', '.', '-'",
     ],
@@ -110,7 +113,7 @@ function run_connectivity(params; members = nothing, labels = nothing, task = no
     isempty(units) && return String[]
     inp, con = params["input"], params["connectivity"]
     grid = read_grid(inp["grid_file"]; grid_type = inp["grid_type"], vertical_file = inp["vertical_file"])
-    cells = DestinationCells(grid; block = con["cell_block"])
+    cells = DestinationCells(grid; blocks = con["cell_block"])
     return [connectivity_unit(params, grid, cells, m, l; verbose) for (m, l) in units]
 end
 
@@ -153,7 +156,7 @@ function connectivity_unit(params, grid, cells, member, label; verbose = true)
                 throw(ArgumentError("occupancy needs delay_bin_s to be a multiple of the output interval " *
                                     "($(abs(info["obs_interval_s"])) s)"))
         end
-        counts = ConnectivityCounts(cells.nbx, cells.nby, bins.nb, bins.nd; occupancy = con["occupancy"])
+        counts = ConnectivityCounts(cells, bins.nb, bins.nd; occupancy = con["occupancy"])
         nparticles = 0
         for f in files
             nparticles += add_trajectory_file!(counts, f, cells, grid, bins, con, info, occupancy_every)
@@ -163,7 +166,8 @@ function connectivity_unit(params, grid, cells, member, label; verbose = true)
     if verbose
         println("member $member, label $label: $(length(files)) file(s), $nparticles particles, ",
                 "$(sum(counts.released)) released in $(bins.nb) release bins, ",
-                "$(count(>(0), sum(counts.first_arrival; dims = (3, 4)))) destinations reached, ",
+                "destinations reached: ", join(("$(count(>(0), sum(fa; dims = (3, 4)))) (block $(l.block))"
+                                                for (fa, l) in zip(counts.first_arrival, cells.levels)), ", "), ", ",
                 "$(seconds_string(elapsed)) -> $path")
         counts.rejected[] > 0 &&
             println("  warning: $(counts.rejected[]) segments longer than $(con["max_segment_cells"]) cells ",
@@ -222,16 +226,16 @@ function add_block!(counts, cells, grid, bins, con, info, occupancy_every,
     order = sortperm(bin)                                  # chunks of nearby releases
     nchunks = clamp(nchunks, 1, max(n, 1))
     chunks = [order[(div((c - 1) * n, nchunks) + 1):div(c * n, nchunks)] for c in 1:nchunks]
-    buffers = [CountBuffer(cells.nbx, cells.nby, bins.nb, bins.nd; occupancy = counts.occupancy !== nothing)
+    buffers = [CountBuffer(cells, bins.nb, bins.nd; occupancy = counts.occupancy !== nothing)
                for _ in 1:nchunks]
     Threads.@threads for c in 1:nchunks
         acc = buffers[c]
-        stamp = zeros(Int, cells.nbx, cells.nby)
+        stamps = new_stamps(cells)
         for (id, i) in enumerate(chunks[c])
             bin[i] == 0 && continue          # release outside the bins of the run (none for its files)
             path = ParticlePath(view(lon, :, i), view(lat, :, i), view(time, :, i), release[i], status[i],
                                 tl[i], ll[i], pl[i])
-            add_particle!(acc, stamp, id, cells, grid, bins, path;
+            add_particle!(acc, stamps, id, cells, grid, bins, path;
                           detection = con["detection"], obs_interval_s = info["obs_interval_s"],
                           occupancy_every, max_cells = con["max_segment_cells"])
         end
@@ -252,8 +256,10 @@ function write_connectivity(path, counts, cells, bins, params, member, label, fi
         ds.attrib["member"] = member
         ds.attrib["label"] = label
         ds.attrib["comment"] =
-            "first_arrival(x, y, release, delay): number of particles released in release bin b whose " *
-            "first entry in an ocean cell of destination (x, y) occurs at a delay in delay bin a. " *
+            "first_arrival_b<n>(x_b<n>, y_b<n>, release, delay): number of particles released in release " *
+            "bin b whose first entry in an ocean cell of destination (x, y), a block of n x n model cells, " *
+            "occurs at a delay in delay bin a (exact for each n: blocks must not be aggregated from smaller " *
+            "ones). " *
             "Connectivity of a source window = sum over its release bins of first_arrival / sum of released; " *
             "cumulated over delay: fraction reaching the destination before the delay."
         ds.attrib["input_files"] = join(files, ", ")
@@ -265,16 +271,8 @@ function write_connectivity(path, counts, cells, bins, params, member, label, fi
             k == "time_units" || (ds.attrib["trajectories.$k"] = v)
         end
         z = out["deflate_level"]
-        defDim(ds, "x", cells.nbx)
-        defDim(ds, "y", cells.nby)
         defDim(ds, "release", bins.nb)
         defDim(ds, "delay", bins.nd)
-        defVar(ds, "lon", cells.lon, ("x", "y"); deflatelevel = z, attrib = ["units" => "degrees_east",
-               "long_name" => "mean longitude of the T points of the destination"])
-        defVar(ds, "lat", cells.lat, ("x", "y"); deflatelevel = z, attrib = ["units" => "degrees_north",
-               "long_name" => "mean latitude of the T points of the destination"])
-        defVar(ds, "ocean_cells", cells.ocean_cells, ("x", "y"); deflatelevel = z,
-               attrib = ["long_name" => "number of ocean model cells in the destination"])
         b = 1:bins.nb
         defVar(ds, "release_start", bins.t0 .+ bins.sign .* (b .- 1) .* bins.release_bin_s, ("release",);
                attrib = ["units" => origin_units, "long_name" => "start of the release bin (run direction)"])
@@ -291,16 +289,29 @@ function write_connectivity(path, counts, cells, bins, params, member, label, fi
         defVar(ds, "incomplete", counts.incomplete, ("release",);
                attrib = ["long_name" => "number of particles of the release bin followed for less than " *
                                         "max_delay_s without being lost (end of the run)"])
-        chunks = [cells.nbx, cells.nby, 1, 1]
-        defVar(ds, "first_arrival", counts.first_arrival, ("x", "y", "release", "delay");
-               deflatelevel = z, chunksizes = chunks,
-               attrib = ["long_name" => "number of particles whose first arrival in the destination is " *
-                                        "in the delay bin", "coordinates" => "lon lat"])
-        if counts.occupancy !== nothing
-            defVar(ds, "occupancy", counts.occupancy, ("x", "y", "release", "delay");
+        for (l, level) in enumerate(cells.levels)
+            n = level.block
+            x, y = "x_b$n", "y_b$n"
+            defDim(ds, x, level.nbx)
+            defDim(ds, y, level.nby)
+            defVar(ds, "lon_b$n", level.lon, (x, y); deflatelevel = z, attrib = ["units" => "degrees_east",
+                   "long_name" => "mean longitude of the T points of the destination ($n x $n cells)"])
+            defVar(ds, "lat_b$n", level.lat, (x, y); deflatelevel = z, attrib = ["units" => "degrees_north",
+                   "long_name" => "mean latitude of the T points of the destination ($n x $n cells)"])
+            defVar(ds, "ocean_cells_b$n", level.ocean_cells, (x, y); deflatelevel = z,
+                   attrib = ["long_name" => "number of ocean model cells in the destination"])
+            chunks = [level.nbx, level.nby, 1, 1]
+            defVar(ds, "first_arrival_b$n", counts.first_arrival[l], (x, y, "release", "delay");
                    deflatelevel = z, chunksizes = chunks,
-                   attrib = ["long_name" => "number of particles in the destination at age delay_end",
-                             "coordinates" => "lon lat"])
+                   attrib = ["long_name" => "number of particles whose first arrival in the destination " *
+                                            "($n x $n cells) is in the delay bin",
+                             "coordinates" => "lon_b$n lat_b$n"])
+            if counts.occupancy !== nothing
+                defVar(ds, "occupancy_b$n", counts.occupancy[l], (x, y, "release", "delay");
+                       deflatelevel = z, chunksizes = chunks,
+                       attrib = ["long_name" => "number of particles in the destination ($n x $n cells) " *
+                                                "at age delay_end", "coordinates" => "lon_b$n lat_b$n"])
+            end
         end
     end
     return path

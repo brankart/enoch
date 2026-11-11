@@ -17,7 +17,7 @@ member_digits = 3
 labels = ["sites"]
 
 [connectivity]
-cell_block = 1             # destinations = model cells (≈ 9.2 km)
+cell_block = [1, 3]        # destinations: model cells (≈ 9.2 km) and blocks of 3 × 3 cells
 detection = "segments"
 release_bin_s = 86400.0    # 1 day (multiple of the time step)
 delay_bin_s = 86400.0      # 1 day

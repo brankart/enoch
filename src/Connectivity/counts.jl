@@ -3,7 +3,8 @@
 # Source: the particles released in release bin b = 1..nb, i.e. with
 #     T₀ + (b − 1) Δt_o ≤ σ (release − T₀) < T₀ + b Δt_o    (σ = ±1: run direction)
 # where T₀ is the start of the run and Δt_o the release bin width.
-# Destination d: a block of ocean cells (src/Connectivity/cells.jl).
+# Destination d: a block of ocean cells at each level (block size) of
+# src/Connectivity/cells.jl; first_arrival and occupancy exist per level.
 # Delay bins a = 1..nd of width Δdt up to dt_max = nd Δdt: delay τ ∈
 # ((a − 1) Δdt, a Δdt], with τ = 0 (the release cell) in bin 1.
 #
@@ -25,7 +26,8 @@
 # the bins of the window; cumulated over delay bins: "reached before dt".
 #
 # First arrival per particle: the destinations already reached by the
-# current particle are marked in `stamp` (one integer per destination);
+# current particle are marked in `stamps[l]` (one integer per destination
+# of level l);
 # particles are processed one after the other within a task, so no set per
 # particle is needed. Online, a set per particle in flight would replace
 # the stamps (same counts).
@@ -37,24 +39,30 @@
 # arrivals, not with the grid (threads, and later the online computation).
 
 struct ConnectivityCounts
-    first_arrival :: Array{Int32, 4}       # (nbx, nby, nb, nd)
-    occupancy :: Union{Nothing, Array{Int32, 4}}
-    released :: Vector{Int64}              # (nb)
-    lost :: Matrix{Int64}                  # (nb, nd)
-    incomplete :: Vector{Int64}            # (nb)
-    rejected :: Base.RefValue{Int}         # segments not followed (implausible jumps)
+    first_arrival :: Vector{Array{Int32, 4}}       # per level: (nbx, nby, nb, nd)
+    occupancy :: Union{Nothing, Vector{Array{Int32, 4}}}
+    released :: Vector{Int64}                      # (nb)
+    lost :: Matrix{Int64}                          # (nb, nd)
+    incomplete :: Vector{Int64}                    # (nb)
+    rejected :: Base.RefValue{Int}                 # segments not followed (implausible jumps)
 end
 
-function ConnectivityCounts(nbx, nby, nb, nd; occupancy = false)
-    return ConnectivityCounts(zeros(Int32, nbx, nby, nb, nd),
-                              occupancy ? zeros(Int32, nbx, nby, nb, nd) : nothing,
+"""
+    ConnectivityCounts(cells, nb, nd; occupancy = false)
+
+Totals for the levels of `cells` (DestinationCells), nb release bins and
+nd delay bins.
+"""
+function ConnectivityCounts(cells::DestinationCells, nb, nd; occupancy = false)
+    new() = [zeros(Int32, l.nbx, l.nby, nb, nd) for l in cells.levels]
+    return ConnectivityCounts(new(), occupancy ? new() : nothing,
                               zeros(Int64, nb), zeros(Int64, nb, nd), zeros(Int64, nb), Ref(0))
 end
 
 struct CountBuffer
-    dims :: NTuple{4, Int}                 # (nbx, nby, nb, nd) of the totals
-    arrivals :: Vector{Int}                # linear indices of first_arrival increments
-    occupied :: Vector{Int}                # linear indices of occupancy increments
+    dims :: Vector{NTuple{4, Int}}         # per level: (nbx, nby, nb, nd) of the totals
+    arrivals :: Vector{Vector{Int}}        # per level: linear indices of first_arrival increments
+    occupied :: Vector{Vector{Int}}        # per level: linear indices of occupancy increments
     occupancy :: Bool
     released :: Vector{Int64}
     lost :: Matrix{Int64}
@@ -62,20 +70,26 @@ struct CountBuffer
     rejected :: Base.RefValue{Int}
 end
 
-CountBuffer(nbx, nby, nb, nd; occupancy = false) =
-    CountBuffer((nbx, nby, nb, nd), Int[], Int[], occupancy, zeros(Int64, nb), zeros(Int64, nb, nd),
-                zeros(Int64, nb), Ref(0))
+function CountBuffer(cells::DestinationCells, nb, nd; occupancy = false)
+    L = length(cells.levels)
+    return CountBuffer([(l.nbx, l.nby, nb, nd) for l in cells.levels], [Int[] for _ in 1:L],
+                       [Int[] for _ in 1:L], occupancy, zeros(Int64, nb), zeros(Int64, nb, nd),
+                       zeros(Int64, nb), Ref(0))
+end
+
+"""Stamp arrays (one per level) for `add_particle!`."""
+new_stamps(cells::DestinationCells) = [zeros(Int, l.nbx, l.nby) for l in cells.levels]
 
 @inline linear_index4(d, I, J, b, a) = I + d[1] * ((J - 1) + d[2] * ((b - 1) + d[3] * (a - 1)))
 
-@inline count_arrival!(acc::ConnectivityCounts, I, J, b, a) =
-    (@inbounds acc.first_arrival[I, J, b, a] += Int32(1); nothing)
-@inline count_arrival!(acc::CountBuffer, I, J, b, a) =
-    (push!(acc.arrivals, linear_index4(acc.dims, I, J, b, a)); nothing)
-@inline count_occupancy!(acc::ConnectivityCounts, I, J, b, a) =
-    (acc.occupancy === nothing || (@inbounds acc.occupancy[I, J, b, a] += Int32(1)); nothing)
-@inline count_occupancy!(acc::CountBuffer, I, J, b, a) =
-    (acc.occupancy && push!(acc.occupied, linear_index4(acc.dims, I, J, b, a)); nothing)
+@inline count_arrival!(acc::ConnectivityCounts, l, I, J, b, a) =
+    (@inbounds acc.first_arrival[l][I, J, b, a] += Int32(1); nothing)
+@inline count_arrival!(acc::CountBuffer, l, I, J, b, a) =
+    (@inbounds push!(acc.arrivals[l], linear_index4(acc.dims[l], I, J, b, a)); nothing)
+@inline count_occupancy!(acc::ConnectivityCounts, l, I, J, b, a) =
+    (acc.occupancy === nothing || (@inbounds acc.occupancy[l][I, J, b, a] += Int32(1)); nothing)
+@inline count_occupancy!(acc::CountBuffer, l, I, J, b, a) =
+    (acc.occupancy && (@inbounds push!(acc.occupied[l], linear_index4(acc.dims[l], I, J, b, a))); nothing)
 has_occupancy(acc::ConnectivityCounts) = acc.occupancy !== nothing
 has_occupancy(acc::CountBuffer) = acc.occupancy
 
@@ -136,15 +150,15 @@ struct ParticlePath{V}
 end
 
 """
-    add_particle!(acc, stamp, id, cells, grid, bins, path; detection = "segments",
+    add_particle!(acc, stamps, id, cells, grid, bins, path; detection = "segments",
                   obs_interval_s, occupancy_every = 0, max_cells = 50)
 
 Add one particle to the accumulator `acc` (`ConnectivityCounts` or
-`CountBuffer`). `stamp` (nbx, nby) marks the destinations already reached
-by the particle `id` (> 0, distinct for each particle processed with this
-stamp array).
+`CountBuffer`). `stamps` (`new_stamps(cells)`) mark the destinations
+already reached by the particle `id` (> 0, distinct for each particle
+processed with these stamp arrays), at each level.
 """
-function add_particle!(acc, stamp, id, cells::DestinationCells, grid, bins::ConnectivityBins,
+function add_particle!(acc, stamps, id, cells::DestinationCells, grid, bins::ConnectivityBins,
                        p::ParticlePath; detection = "segments", obs_interval_s, occupancy_every = 0,
                        max_cells = 50)
     b = release_bin(bins, p.release)
@@ -153,12 +167,18 @@ function add_particle!(acc, stamp, id, cells::DestinationCells, grid, bins::Conn
     release = p.release
     # (Variables of the closure are not assigned elsewhere in this function:
     # otherwise Julia boxes them, and the counting allocates at every cell.)
-    reached = (I, J, t) -> begin
-        @inbounds stamp[I, J] == id && return nothing
+    levels = cells.levels
+    # Ocean cell (i, j) entered at time t: first arrival in its block at each level.
+    reached = (i, j, t) -> begin
         ad = delay_bin(bins, abs(t - release))
         ad == 0 && return nothing
-        @inbounds stamp[I, J] = id
-        count_arrival!(acc, I, J, b, ad)
+        for l in eachindex(levels)
+            I, J = block_index(levels[l].block, i, j)
+            st = stamps[l]
+            @inbounds st[I, J] == id && continue
+            @inbounds st[I, J] = id
+            count_arrival!(acc, l, I, J, b, ad)
+        end
         return nothing
     end
     # Observations within the maximum delay.
@@ -172,15 +192,20 @@ function add_particle!(acc, stamp, id, cells::DestinationCells, grid, bins::Conn
         (isfinite(lon) && isfinite(lat) && isfinite(t)) || break
         u, v = cell_coordinates(grid, lon, lat)
         if detection == "points" || k == 1
-            I, J = destination(cells, u, v)
-            I > 0 && reached(I, J, t)
+            ci, cj = ocean_cell(cells, u, v)
+            ci > 0 && reached(ci, cj, t)
         else
             follow_segment!(reached, acc, cells, u0, v0, t0, u, v, t, max_cells)
         end
         if occupancy && k > 1 && (k - 1) % occupancy_every == 0
-            I, J = destination(cells, u, v)
+            ci, cj = ocean_cell(cells, u, v)
             ka = (k - 1) ÷ occupancy_every
-            I > 0 && ka <= bins.nd && count_occupancy!(acc, I, J, b, ka)
+            if ci > 0 && ka <= bins.nd
+                for l in eachindex(levels)
+                    I, J = block_index(levels[l].block, ci, cj)
+                    count_occupancy!(acc, l, I, J, b, ka)
+                end
+            end
         end
         u0, v0, t0, last = u, v, t, k
     end
@@ -211,14 +236,16 @@ end
 
 """Add the increments recorded in `buffer` to the totals `counts`."""
 function merge_counts!(dest::ConnectivityCounts, src::CountBuffer)
-    fa = dest.first_arrival
-    @inbounds for li in src.arrivals
-        fa[li] += Int32(1)
-    end
-    if dest.occupancy !== nothing
-        occ = dest.occupancy
-        @inbounds for li in src.occupied
-            occ[li] += Int32(1)
+    for l in eachindex(dest.first_arrival)
+        fa = dest.first_arrival[l]
+        @inbounds for li in src.arrivals[l]
+            fa[li] += Int32(1)
+        end
+        if dest.occupancy !== nothing
+            occ = dest.occupancy[l]
+            @inbounds for li in src.occupied[l]
+                occ[li] += Int32(1)
+            end
         end
     end
     dest.released .+= src.released
