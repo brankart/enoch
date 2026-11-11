@@ -1,0 +1,29 @@
+# Connectivity counts of the CROCO SWIO example (after run.sh, or
+# `enoch seed` and `enoch advect`): first arrival of the particles of each
+# release site in the model cells, within 9 days.
+# All particles are released at the start of the run: one release bin is used.
+
+[input]
+trajectory_files = "work/output/traj_{label}_m{member}.nc"
+grid_file = "data/croco_grid_swio2.nc"
+grid_type = "croco"
+vertical_file = "data/001swio_test_avg.nc"
+
+[ensemble]
+members = [1, 2]
+member_digits = 3
+
+[particles]
+labels = ["sites"]
+
+[connectivity]
+cell_block = 1             # destinations = model cells (≈ 9.2 km)
+detection = "segments"
+release_bin_s = 86400.0    # 1 day (multiple of the time step)
+delay_bin_s = 86400.0      # 1 day
+max_delay_s = 777600.0     # 9 days (the run duration)
+occupancy = true           # also positions at ages 1, 2, ..., 9 days
+
+[output]
+directory = "work/connectivity"
+overwrite = true

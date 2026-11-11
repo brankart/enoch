@@ -1,0 +1,229 @@
+# Connectivity counts of one particle set (one member, one label).
+#
+# Source: the particles released in release bin b = 1..nb, i.e. with
+#     T₀ + (b − 1) Δt_o ≤ σ (release − T₀) < T₀ + b Δt_o    (σ = ±1: run direction)
+# where T₀ is the start of the run and Δt_o the release bin width.
+# Destination d: a block of ocean cells (src/Connectivity/cells.jl).
+# Delay bins a = 1..nd of width Δdt up to dt_max = nd Δdt: delay τ ∈
+# ((a − 1) Δdt, a Δdt], with τ = 0 (the release cell) in bin 1.
+#
+# Counts (all are numbers of particles; fractions, cumulated values and
+# confidence intervals are computed from them when needed):
+#   first_arrival[d, b, a]  particles of bin b whose first arrival at d
+#                           (first entry in one of its ocean cells) is in
+#                           delay bin a
+#   occupancy[d, b, a]      (option) particles of bin b in d at age a Δdt
+#                           (observed positions; Δdt a multiple of the
+#                           observation interval)
+#   released[b]             particles of bin b (released during the run)
+#   lost[b, a]              particles of bin b lost (coast, bottom, open
+#                           boundary) with a loss delay in bin a
+#   incomplete[b]           particles of bin b followed for less than dt_max
+#                           without being lost (end of the run before dt_max):
+#                           their later arrivals are missing
+# Connectivity of a source window = Σ_b first_arrival / Σ_b released over
+# the bins of the window; cumulated over delay bins: "reached before dt".
+#
+# First arrival per particle: the destinations already reached by the
+# current particle are marked in `stamp` (one integer per destination);
+# particles are processed one after the other within a task, so no set per
+# particle is needed. Online, a set per particle in flight would replace
+# the stamps (same counts).
+#
+# Accumulators: `ConnectivityCounts` holds the totals (dense arrays);
+# `CountBuffer` records the increments of one task (array indices of the
+# arrivals and occupancies, small per-bin arrays), added to the totals
+# afterwards by `merge_counts!`. Memory of a buffer grows with the number of
+# arrivals, not with the grid (threads, and later the online computation).
+
+struct ConnectivityCounts
+    first_arrival :: Array{Int32, 4}       # (nbx, nby, nb, nd)
+    occupancy :: Union{Nothing, Array{Int32, 4}}
+    released :: Vector{Int64}              # (nb)
+    lost :: Matrix{Int64}                  # (nb, nd)
+    incomplete :: Vector{Int64}            # (nb)
+    rejected :: Base.RefValue{Int}         # segments not followed (implausible jumps)
+end
+
+function ConnectivityCounts(nbx, nby, nb, nd; occupancy = false)
+    return ConnectivityCounts(zeros(Int32, nbx, nby, nb, nd),
+                              occupancy ? zeros(Int32, nbx, nby, nb, nd) : nothing,
+                              zeros(Int64, nb), zeros(Int64, nb, nd), zeros(Int64, nb), Ref(0))
+end
+
+struct CountBuffer
+    dims :: NTuple{4, Int}                 # (nbx, nby, nb, nd) of the totals
+    arrivals :: Vector{Int}                # linear indices of first_arrival increments
+    occupied :: Vector{Int}                # linear indices of occupancy increments
+    occupancy :: Bool
+    released :: Vector{Int64}
+    lost :: Matrix{Int64}
+    incomplete :: Vector{Int64}
+    rejected :: Base.RefValue{Int}
+end
+
+CountBuffer(nbx, nby, nb, nd; occupancy = false) =
+    CountBuffer((nbx, nby, nb, nd), Int[], Int[], occupancy, zeros(Int64, nb), zeros(Int64, nb, nd),
+                zeros(Int64, nb), Ref(0))
+
+@inline linear_index4(d, I, J, b, a) = I + d[1] * ((J - 1) + d[2] * ((b - 1) + d[3] * (a - 1)))
+
+@inline count_arrival!(acc::ConnectivityCounts, I, J, b, a) =
+    (@inbounds acc.first_arrival[I, J, b, a] += Int32(1); nothing)
+@inline count_arrival!(acc::CountBuffer, I, J, b, a) =
+    (push!(acc.arrivals, linear_index4(acc.dims, I, J, b, a)); nothing)
+@inline count_occupancy!(acc::ConnectivityCounts, I, J, b, a) =
+    (acc.occupancy === nothing || (@inbounds acc.occupancy[I, J, b, a] += Int32(1)); nothing)
+@inline count_occupancy!(acc::CountBuffer, I, J, b, a) =
+    (acc.occupancy && push!(acc.occupied, linear_index4(acc.dims, I, J, b, a)); nothing)
+has_occupancy(acc::ConnectivityCounts) = acc.occupancy !== nothing
+has_occupancy(acc::CountBuffer) = acc.occupancy
+
+"""
+    ConnectivityBins(t0, direction, release_bin_s, delay_bin_s, max_delay_s, nb)
+
+Release and delay bins (see the top of the file).
+"""
+struct ConnectivityBins
+    t0 :: Float64              # start of the run [s]
+    sign :: Int                # +1 forward, −1 backward
+    release_bin_s :: Float64
+    delay_bin_s :: Float64
+    max_delay_s :: Float64
+    nb :: Int
+    nd :: Int
+end
+
+function ConnectivityBins(t0, direction, release_bin_s, delay_bin_s, max_delay_s, nb)
+    release_bin_s > 0 && delay_bin_s > 0 && max_delay_s > 0 ||
+        throw(ArgumentError("release_bin_s, delay_bin_s and max_delay_s must be positive"))
+    nd = round(Int, max_delay_s / delay_bin_s)
+    nd >= 1 && abs(nd * delay_bin_s - max_delay_s) <= 1e-9 * max_delay_s ||
+        throw(ArgumentError("max_delay_s must be a multiple of delay_bin_s"))
+    direction in ("forward", "backward") || throw(ArgumentError("unknown direction $direction"))
+    return ConnectivityBins(t0, direction == "forward" ? 1 : -1, release_bin_s, delay_bin_s,
+                            max_delay_s, nb, nd)
+end
+
+"""Release bin of a release time (0 if outside 1..nb)."""
+@inline function release_bin(b::ConnectivityBins, release)
+    x = b.sign * (release - b.t0) / b.release_bin_s
+    k = floor(Int, clamp(x + 1e-9, -1.0, b.nb + 1.0)) + 1   # tolerance: releases on the clock
+    return 1 <= k <= b.nb ? k : 0
+end
+
+"""Delay bin of a delay τ ≥ 0 [s] (0 if beyond dt_max)."""
+@inline function delay_bin(b::ConnectivityBins, τ)
+    τ <= b.max_delay_s * (1 + 1e-12) || return 0
+    return clamp(ceil(Int, τ / b.delay_bin_s - 1e-9), 1, b.nd)
+end
+
+"""
+    ParticlePath(lon, lat, time, nobs, release, status, time_lost, lon_lost, lat_lost)
+
+Observations of one particle (vectors over obs, NaN where absent) and its
+fate, as stored in a trajectory file.
+"""
+struct ParticlePath{V}
+    lon :: V
+    lat :: V
+    time :: V
+    release :: Float64
+    status :: Int8
+    time_lost :: Float64
+    lon_lost :: Float64
+    lat_lost :: Float64
+end
+
+"""
+    add_particle!(acc, stamp, id, cells, grid, bins, path; detection = "segments",
+                  obs_interval_s, occupancy_every = 0, max_cells = 50)
+
+Add one particle to the accumulator `acc` (`ConnectivityCounts` or
+`CountBuffer`). `stamp` (nbx, nby) marks the destinations already reached
+by the particle `id` (> 0, distinct for each particle processed with this
+stamp array).
+"""
+function add_particle!(acc, stamp, id, cells::DestinationCells, grid, bins::ConnectivityBins,
+                       p::ParticlePath; detection = "segments", obs_interval_s, occupancy_every = 0,
+                       max_cells = 50)
+    b = release_bin(bins, p.release)
+    (b == 0 || p.status == NOT_RELEASED) && return acc
+    acc.released[b] += 1
+    release = p.release
+    # (Variables of the closure are not assigned elsewhere in this function:
+    # otherwise Julia boxes them, and the counting allocates at every cell.)
+    reached = (I, J, t) -> begin
+        @inbounds stamp[I, J] == id && return nothing
+        ad = delay_bin(bins, abs(t - release))
+        ad == 0 && return nothing
+        @inbounds stamp[I, J] = id
+        count_arrival!(acc, I, J, b, ad)
+        return nothing
+    end
+    # Observations within the maximum delay.
+    nobs = length(p.lon)
+    kmax = min(nobs, floor(Int, bins.max_delay_s / abs(obs_interval_s) + 1e-9) + 1)
+    occupancy = occupancy_every > 0 && has_occupancy(acc)
+    last = 0
+    u0, v0, t0 = NaN, NaN, NaN
+    for k in 1:kmax
+        @inbounds lon, lat, t = p.lon[k], p.lat[k], p.time[k]
+        (isfinite(lon) && isfinite(lat) && isfinite(t)) || break
+        u, v = cell_coordinates(grid, lon, lat)
+        if detection == "points" || k == 1
+            I, J = destination(cells, u, v)
+            I > 0 && reached(I, J, t)
+        else
+            follow_segment!(reached, acc, cells, u0, v0, t0, u, v, t, max_cells)
+        end
+        if occupancy && k > 1 && (k - 1) % occupancy_every == 0
+            I, J = destination(cells, u, v)
+            ka = (k - 1) ÷ occupancy_every
+            I > 0 && ka <= bins.nd && count_occupancy!(acc, I, J, b, ka)
+        end
+        u0, v0, t0, last = u, v, t, k
+    end
+    lost = is_lost(p.status) && isfinite(p.time_lost)
+    if lost
+        al = delay_bin(bins, abs(p.time_lost - release))
+        al > 0 && (acc.lost[b, al] += 1)
+        # Path from the last observation to the loss position (between observations).
+        if detection == "segments" && last > 0 && al > 0 && abs(p.time_lost - release) > abs(t0 - release)
+            u, v = cell_coordinates(grid, p.lon_lost, p.lat_lost)
+            follow_segment!(reached, acc, cells, u0, v0, t0, u, v, p.time_lost, max_cells)
+        end
+    end
+    # Followed for less than dt_max without being lost (end of the run).
+    if !lost && (last == 0 || abs(t0 - release) < bins.max_delay_s * (1 - 1e-12))
+        acc.incomplete[b] += 1
+    end
+    return acc
+end
+
+function follow_segment!(reached, acc, cells, u0, v0, t0, u1, v1, t1, max_cells)
+    ok = segment_cells(cells, u0, v0, u1, v1; max_cells) do I, J, s
+        reached(I, J, t0 + s * (t1 - t0))
+    end
+    ok || (acc.rejected[] += 1)
+    return ok
+end
+
+"""Add the increments recorded in `buffer` to the totals `counts`."""
+function merge_counts!(dest::ConnectivityCounts, src::CountBuffer)
+    fa = dest.first_arrival
+    @inbounds for li in src.arrivals
+        fa[li] += Int32(1)
+    end
+    if dest.occupancy !== nothing
+        occ = dest.occupancy
+        @inbounds for li in src.occupied
+            occ[li] += Int32(1)
+        end
+    end
+    dest.released .+= src.released
+    dest.lost .+= src.lost
+    dest.incomplete .+= src.incomplete
+    dest.rejected[] += src.rejected[]
+    return dest
+end

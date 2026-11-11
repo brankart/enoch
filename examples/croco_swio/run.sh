@@ -5,6 +5,7 @@ set -e
 ENOCH="julia -t auto ../../bin/enoch.jl"
 $ENOCH seed seed_sites.toml
 $ENOCH advect advect.toml
+$ENOCH connectivity connectivity.toml
 
 PY=../../visualization/.venv/bin/python
 if [ -x "$PY" ]; then

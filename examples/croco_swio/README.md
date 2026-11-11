@@ -23,7 +23,7 @@ s-coordinate parameters `Vtransform`, `hc`, `s_rho`, `Cs_rho`, `s_w`,
 ## Run
 
 ```sh
-sh run.sh                                   # seed, advect, figures in work/
+sh run.sh                                   # seed, advect, connectivity, figures in work/
 julia -t auto --project=../.. checks.jl     # consistency checks
 ```
 

@@ -23,7 +23,7 @@ export read_parameters, validate_parameters, describe_parameters, section_kwargs
        ArrayRecords, ConstantRecords, FieldWindow, GriddedVelocity, AnalyticVelocity,
        velocity_at,
        advect!, BoundaryConditions, RandomWalk, run_vortex_check,
-       run_seeding, run_advection, read_particle_file, read_grid
+       run_seeding, run_advection, run_connectivity, read_particle_file, read_grid
 
 include("Utils/constants.jl")
 
@@ -79,7 +79,11 @@ include("TestCases/vortex_parameters.jl")
 include("TestCases/generate_vortex.jl")
 include("TestCases/vortex_check.jl")
 
+include("Connectivity/cells.jl")
+include("Connectivity/counts.jl")
+
 include("Run/advect_run.jl")
+include("Run/connectivity_run.jl")
 
 include("CLI/cli.jl")
 

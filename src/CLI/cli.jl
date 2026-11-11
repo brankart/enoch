@@ -21,6 +21,10 @@ commands:
                           (task from SLURM_PROCID, SLURM_NTASKS; or give
                           it with --task K/N instead of --distribute);
                           --parts N splits every member into N parts
+  connectivity <config.toml> [--member M] [--label L] [--distribute | --task K/N]
+                          connectivity counts from the trajectory files, one
+                          file per (member, label); with --distribute the
+                          (member, label) units are shared among the tasks
   help                    print this message
 
 parameter schemas: $(join(available_schemas(), ", "))
@@ -92,6 +96,36 @@ function command_advect(args)
     return 0
 end
 
+function command_connectivity(args)
+    isempty(args) && (print(stderr, USAGE); return 2)
+    config, options = args[1], args[2:end]
+    members, labels, task = nothing, nothing, nothing
+    while !isempty(options)
+        flag = popfirst!(options)
+        if flag == "--distribute"
+            task = slurm_task()
+            continue
+        end
+        isempty(options) && throw(ArgumentError("missing value after $flag"))
+        value = popfirst!(options)
+        if flag == "--member"
+            m = tryparse(Int, value)
+            m === nothing && throw(ArgumentError("--member expects an integer, got $value"))
+            members = [m]
+        elseif flag == "--label"
+            labels = [value]
+        elseif flag == "--task"
+            k = match(r"^(\d+)/(\d+)$", value)
+            k === nothing && throw(ArgumentError("--task expects K/N, got $value"))
+            task = (parse(Int, k[1]), parse(Int, k[2]))
+        else
+            throw(ArgumentError("unknown option $flag"))
+        end
+    end
+    run_connectivity(read_parameters(config, "connectivity"); members, labels, task)
+    return 0
+end
+
 command_help(args) = (print(USAGE); 0)
 
 const COMMANDS = Dict("params" => command_params,
@@ -99,6 +133,7 @@ const COMMANDS = Dict("params" => command_params,
                       "vortex-check" => command_vortex_check,
                       "seed" => command_seed,
                       "advect" => command_advect,
+                      "connectivity" => command_connectivity,
                       "help" => command_help)
 
 """

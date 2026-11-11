@@ -28,12 +28,16 @@ Core code in Julia; visualization tools in Python (`visualization/`).
 - trajectory output in the CF trajectory layout, `time(trajectory, obs)` with
   obs counted from each particle's release, and a tracking duration (one file
   per label and member);
+- connectivity counts (`enoch connectivity`): first arrival of the particles
+  in destination cells, by release bin and delay bin, and optionally
+  occupancy at given ages ([docs/src/connectivity.md](docs/src/connectivity.md));
 - the analytic axisymmetric vortex test case and its accuracy check;
 - Python figures: trajectory maps (members as small multiples, coloured by
   release site or tracer) and animations (`visualization/`).
 
-Not yet available: connectivity diagnostics, Kv read from model files,
-MPI (one member over several nodes).
+Not yet available: ensemble and online connectivity diagnostics,
+transition matrices, Kv read from model files, MPI (one member over several
+nodes).
 
 ## Installation
 
@@ -117,6 +121,7 @@ julia bin/enoch.jl seed seed.toml                    # particle file of one labe
 julia -t auto bin/enoch.jl advect advect.toml        # all labels, all members
 julia -t auto bin/enoch.jl advect advect.toml --member 3 --part 1/4
 srun julia -t 4 bin/enoch.jl advect advect.toml --distribute   # members shared among Slurm tasks
+julia -t auto bin/enoch.jl connectivity connectivity.toml       # counts per member and label
 ```
 
 See `examples/vortex_ensemble/` (analytic fields), `examples/nemo_med12/`
@@ -146,7 +151,8 @@ cd visualization && .venv/bin/python -m unittest discover -s tests
 | `src/Advection` | equations of motion, time steppers, boundaries, driver |
 | `src/Seeding` | seeding methods |
 | `src/IO` | NetCDF readers and writers (grid, fields, particles, trajectories) |
-| `src/Run` | `enoch advect` workflow (members, labels, parts) |
+| `src/Connectivity` | connectivity: destination cells, segment traversal, counts |
+| `src/Run` | `enoch advect` and `enoch connectivity` workflows (members, labels, parts) |
 | `src/TestCases` | analytic test cases |
 | `src/CLI` | command line commands |
 | `test/` | unit and integration tests |
