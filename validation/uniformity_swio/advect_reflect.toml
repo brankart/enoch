@@ -1,0 +1,38 @@
+# Advection of the uniform seeding, member 1, 5 days, daily output.
+# Without diffusion here; run.sh also runs advect_diffusion.toml.
+
+[input]
+grid_file = "data/croco_grid_swio2.nc"
+grid_type = "croco"
+u_files = "data/{member}swio_test_avg.nc"
+v_files = "data/{member}swio_test_avg.nc"
+w_files = "data/{member}swio_test_avg.nc"
+u_var = "u"
+v_var = "v"
+w_var = "omega"
+zeta_var = "zeta"
+time_var = "time"
+
+[ensemble]
+members = [1]
+member_digits = 3
+
+[particles]
+labels = ["mascarene", "madagascar"]
+files = "output/particles_{label}.nc"
+
+[advection]
+timestepper = "rk4"
+timestep_s = 1800.0
+duration_s = 432000.0      # 5 days
+start_time_s = 31536150.0
+
+[boundaries]
+coast = "reflect"
+surface = "auto"           # clamp without vertical diffusion
+bottom = "lost"
+
+[output]
+directory = "output/nodiff_reflect"
+output_interval_s = 86400.0
+overwrite = true

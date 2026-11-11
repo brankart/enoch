@@ -1,7 +1,7 @@
 #!/bin/sh
 # Uniformity diagnostic on SWIO (INSTRUCT10a). Run from this directory after
 # creating the link `data` to the SWIO files (as in examples/croco_swio);
-# outputs in output/ (about 7 GB). Set ENOCH_DIR if the repository is
+# outputs in output/ (about 12 GB). Set ENOCH_DIR if the repository is
 # elsewhere.
 set -e
 ENOCH_DIR=${ENOCH_DIR:-../..}
@@ -9,9 +9,11 @@ ENOCH="julia -t auto,1 --project=$ENOCH_DIR $ENOCH_DIR/bin/enoch.jl"
 ANALYSE="julia -t auto --project=$ENOCH_DIR analyse.jl"
 $ENOCH seed seed.toml
 $ENOCH seed seed_madagascar.toml
-$ENOCH advect advect.toml
+$ENOCH advect advect.toml                     # coast = "lost"
 $ENOCH advect advect_diffusion.toml
-for run in nodiff diffusion; do
+$ENOCH advect advect_reflect.toml             # coast = "reflect" (INSTRUCT10b)
+$ENOCH advect advect_diffusion_reflect.toml
+for run in nodiff diffusion nodiff_reflect diffusion_reflect; do
     $ANALYSE output/$run/traj_mascarene_m001.nc 56.5 -20.8 400 150 output/report_mascarene_$run.md
     $ANALYSE output/$run/traj_madagascar_m001.nc 50.0 -18.0 400 150 output/report_madagascar_$run.md
 done

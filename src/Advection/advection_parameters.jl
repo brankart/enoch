@@ -20,8 +20,9 @@ const ADVECTION_SPECS = [
 const BOUNDARY_SPECS = [
     ParameterSpec("surface", String, "auto"; allowed = SURFACE_OPTIONS,
                   description = "particles crossing the surface: clamp to depth 0, reflect, or auto (reflect if kv > 0, else clamp)"),
-    ParameterSpec("coast", String, "lost"; allowed = LOSS_OPTIONS,
-                  description = "particles entering a land column"),
+    ParameterSpec("coast", String, "reflect"; allowed = COAST_OPTIONS,
+                  description = "particles whose step enters a land column: reflected on the coast " *
+                                "(specular, in grid index space) or lost"),
     ParameterSpec("bottom", String, "lost"; allowed = BOTTOM_OPTIONS,
                   description = "particles reaching the bottom of the water column: lost or reflected"),
     ParameterSpec("open_boundary", String, "lost"; allowed = LOSS_OPTIONS,

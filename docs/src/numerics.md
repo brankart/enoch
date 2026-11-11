@@ -247,13 +247,54 @@ Gaussian walk); with clamping 3.3 % of the particles sit exactly at z = 0.
 | Boundary | Option | Behaviour |
 |---|---|---|
 | surface | `auto` (default) / `clamp` / `reflect` | z < 0 replaced by 0 (clamp) or −z (reflect); `auto` = reflect if Kv > 0, clamp otherwise; never lost |
-| coast | `lost` | particle in a land column (land at the surface) |
+| coast | `reflect` (default) / `lost` | reflect: a displacement whose path enters a land column is mirrored on the first land face crossed (see below); lost: particle in a land column (land at the surface) |
 | bottom | `lost` (default) / `reflect` | lost: below the bottom H of its water column, or in a land T cell of a column that is ocean at the surface (includes lateral contact with a bathymetry step); reflect: z ≥ H replaced by clamp(2H − z, 0, H⁻), which also lifts a particle entering a shallower column |
 | open boundary | `lost` | outside the grid, non-finite position, or in an ocean T cell of the outermost row (where stencils end) |
 
 A lost particle keeps its detected position and the time of detection (end
 of the step), and is not advected any more. Contact is only checked at the
-end of each step, so dt should be such that |u| dt < grid spacing.
+end of each step, so dt should be such that |u| dt < grid spacing (except
+for the coast with `reflect`, which follows the path of the step).
+
+**Coast reflection** (`coast = "reflect"`, default since INSTRUCT10b;
+`src/Advection/boundaries.jl`):
+- **Coordinates:** cell coordinates, i.e. T cell (i, j) = [i − ½, i + ½) ×
+  [j − ½, j + ½) in fractional T indices (λ, φ scaled by Δλ, Δφ on regular
+  grids).
+- **Rule:** the displacement of the step is a straight segment. If it enters
+  a land column, the part beyond the first land face crossed is mirrored
+  across that face (specular reflection: the normal component changes
+  sign).
+  - The mirrored path is checked again, for corners and narrow passages, at
+    most 4 times. If it still enters land, the particle stays at its start
+    position for this step.
+- **When:** after the deterministic step, then after the diffusion
+  increment, each from an ocean position. On CROCO grids the depth is then
+  computed at the reflected position (κ is kept).
+- **Unchanged away from the coast:** a displacement that crosses no land face
+  is unchanged, so results there are bit-identical to `coast = "lost"`.
+- **Approximations:**
+  - **Index space:** the mirror is taken in index space, i.e. normal to
+    the grid line of the face. This is exact on orthogonal grids.
+  - **Deterministic step:** reflection is not the motion of the fluid,
+    which never crosses the coast. It only corrects the error of the
+    interpolated velocity (non-zero normal velocity along land faces with
+    the `linear` scheme).
+  - **Diffusion:** it is the standard reflecting boundary of a random walk.
+    It keeps a well-mixed distribution, whereas losing the particles
+    depletes the coastal cells.
+- **Why it is the default:** without diffusion, all coastal losses of the
+  `linear` scheme are numerical (`validation/uniformity_swio`). Particles
+  released on land remain lost at release. Use `coast = "lost"` for
+  stranding (beaching) studies.
+- **Measured on SWIO** (uniform seeding, 5 days):
+  - **Losses:** none, against about 9 % (no diffusion) and 18–22 % (with
+    diffusion) of the particles starting next to the coast with `lost`.
+  - **Coastal accumulation:** the cells next to the coast now accumulate
+    particles, +8 to +11 % in 5 days, about +2 % per day, still growing.
+    The `linear` interpolation pushes particles into land along the coast;
+    reflection keeps them within one step of it. A flux-preserving scheme
+    is needed to remove this error.
 
 ## Measured accuracy (axisymmetric vortex, `test/test_advection.jl`, `enoch vortex-check`)
 

@@ -28,6 +28,7 @@ duration_s = 432000.0      # 5 days
 start_time_s = 31536150.0
 
 [boundaries]
+coast = "lost"             # INSTRUCT10a (advect_*reflect.toml: coast = "reflect")
 surface = "reflect"
 bottom = "reflect"
 

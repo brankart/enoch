@@ -91,9 +91,14 @@ end
             rw = RandomWalk(; kh_m2_s = 50.0, kv_m2_s = 1e-3, seed = 3, member = 1, label = "A")
             same, seen, p = compare_devices(cloud(300, 2.0, 45.0, 0.9, 60.0), mk, g;
                                             timestep_s = 1800.0, duration_s = 86400.0, diffusion = rw,
-                                            boundaries = BoundaryConditions(; bottom = "reflect"))
+                                            boundaries = BoundaryConditions(; bottom = "reflect", coast = "lost"))
             @test same && seen
             @test count(==(ACTIVE), p.status) < 300            # losses at the land border
+            # Coast reflection (default): same on both devices, no coastal loss.
+            same, seen, p = compare_devices(cloud(300, 2.0, 45.0, 0.9, 60.0), mk, g;
+                                            timestep_s = 1800.0, duration_s = 86400.0, diffusion = rw,
+                                            boundaries = BoundaryConditions(; bottom = "reflect"))
+            @test same && seen && !any(==(Enoch.LOST_COAST), p.status)
         end
         mkb() = GriddedVelocity(g, ArrayRecords(u, times), ArrayRecords(v, times), ArrayRecords(w, times))
         same, seen, _ = compare_devices(cloud(200, 0.5, 45.5, 0.5, 20.0; nrelease = 1), mkb, g;

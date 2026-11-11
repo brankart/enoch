@@ -144,9 +144,14 @@ end
     f = StateTendency(grid, velocity, three_d)
     @inbounds if p.status[i] == ACTIVE
         x = advance(stepper, f, (p.x[i], p.y[i], p.zs[i]), t, dt)
+        # Coast reflection of the advective displacement, then of the
+        # diffusion increment (each from an ocean position).
+        bc.coast_reflect && (x = (reflect_coast(grid, p.x[i], p.y[i], x[1], x[2])..., x[3]))
         # Vertical boundaries and diffusion act on the physical depth.
         depth = three_d ? physical_depth(grid, velocity, x[1], x[2], x[3], t_next) : p.depth[i]
-        x = diffuse(diffusion, grid, (x[1], x[2], depth), p.id[i], step, t_next, dt)
+        xd = diffuse(diffusion, grid, (x[1], x[2], depth), p.id[i], step, t_next, dt)
+        x = bc.coast_reflect && diffusion !== nothing ?
+            (reflect_coast(grid, x[1], x[2], xd[1], xd[2])..., xd[3]) : xd
         surface = surface_depth(grid, velocity, x[1], x[2], t_next)
         depth = apply_bottom(bc, grid, x[1], x[2], apply_surface(bc, x[3], surface))
         status = classify_state(grid, x[1], x[2], depth)

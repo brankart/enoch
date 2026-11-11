@@ -20,10 +20,12 @@ interpolation (`src/Diagnostics/uniformity.jl`).
   - **"madagascar":** centre 50°E 18°S; the east coast of Madagascar is
     about 60 km from the centre.
 - **Advection:** member 1, 5 days, RK4 with dt = 1800 s, daily output.
-  - **`advect.toml`:** no diffusion; surface clamp, bottom lost.
+  - **`advect.toml`:** no diffusion; surface clamp, bottom lost, coast lost.
   - **`advect_diffusion.toml`:** Kh = 10 m²/s, Kv = 10⁻³ m²/s; surface
     and bottom reflected.
-  - The coast is "lost" in both (the only option).
+  - The coast is "lost" in both (the only option in INSTRUCT10a).
+  - **`advect_reflect.toml`, `advect_diffusion_reflect.toml`:** the same
+    with `coast = "reflect"` (INSTRUCT10b).
 - **Diagnostic** (`analyse.jl`), on the **core** (T points within 150 km of
   the centre):
   - **Margin:** 250 km, larger than the largest displacement of the
@@ -41,7 +43,7 @@ interpolation (`src/Diagnostics/uniformity.jl`).
   - **Losses:** by distance to the coast of the release cell.
 
 **Run:** `sh run.sh` from this directory, with the link `data` to the SWIO
-files. It takes about 15 minutes on 8 threads and writes about 7 GB to
+files. It takes about 30 minutes on 8 threads and writes about 12 GB to
 `output/`. The reports used below are in `results/`.
 
 ## Results (2026-11-11; full tables in `results/`)
@@ -70,6 +72,33 @@ files. It takes about 15 minutes on 8 threads and writes about 7 GB to
 - **Index of dispersion:** the excess D − 1 converts into a cell-scale
   density deviation √((D − 1)/λ_w), with λ_w = Σλ²/Σλ = 48 (Mascarene)
   and 81 (Madagascar).
+
+## Results with coast reflection (INSTRUCT10b; `advect_*reflect.toml`)
+
+Same seeds and runs as above, with `coast = "reflect"`. Coastal cells are
+compared with day 0.
+
+| Cells next to the coast, change over 5 days | Mascarene | Madagascar |
+|---|---|---|
+| No diffusion, `lost` | −0.1 % (8.7 % of their particles lost) | −2.6 % (8.8 % lost) |
+| No diffusion, `reflect` | **+8.8 %** (no loss) | **+7.6 %** (no loss) |
+| Diffusion, `lost` | −7 % (18 % lost) | −12 % (22 % lost) |
+| Diffusion, `reflect` | **+10.8 %** (no loss) | **+9.2 %** (no loss) |
+
+- **No loss:** no particle is lost anywhere (12·10⁶ particles per run).
+- **Unchanged:** the interior, the bottom and top layers, and the index of
+  dispersion are the same as with `lost`.
+- **Coastal cells:** they now **accumulate** particles, about +2 % per day
+  with no sign of saturation after 5 days. Cells 2–4 away from the coast
+  change by less than 2 %.
+- **Interpretation:** the interpolated velocity of the `linear` scheme has a
+  normal component into land along the coast. With `lost`, this error
+  removes particles; with `reflect`, it piles them up within one step of the
+  coast.
+  - The coastal error changes form but is not removed. Only a
+    flux-preserving scheme (no normal flux through land faces) removes it.
+  - With diffusion, reflection is the correct boundary condition of the
+    random walk. The remaining accumulation comes from the advection error.
 
 ## Interpretation
 

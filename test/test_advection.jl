@@ -91,14 +91,52 @@ end
         @test q.depth[1] == 250.0
     end
 
+    @testset "coast reflection" begin
+        # 10 × 8 cells of 1° (no land border), land column at i = 5 (λ = 4°: face at 3.5°).
+        g = RegularLonLatCGrid(; lon_min_deg = 0.0, lon_max_deg = 9.0, lat_min_deg = 0.0,
+                                 lat_max_deg = 7.0, dlon_deg = 1.0, dlat_deg = 1.0, nz = 1,
+                                 depth_max_m = 10.0, land_border = false)
+        g.tmask[5, :, 1] .= 0
+        # Cell coordinates u = λ + 1: crossing the face u = 4.5 by 0.6 is mirrored to 3.9.
+        @test all(Enoch.reflect_coast(g, 3.2, 2.0, 4.1, 2.0) .≈ (2.9, 2.0))
+        @test Enoch.reflect_coast(g, 3.2, 2.0, 3.4, 2.5) == (3.4, 2.5)          # no land crossed
+        @test all(Enoch.reflect_coast(g, 5.2, 2.0, 4.2, 2.0) .≈ (4.8, 2.0))     # from the east: face u = 5.5
+        # Corner: land at cell (5, 5) only; the path crosses the face v = 4.5, then u = 4.5 into land.
+        c = deepcopy(g); c.tmask[5, :, 1] .= 1; c.tmask[5, 5, 1] = 0
+        x, y = Enoch.reflect_coast(c, 3.2, 3.2, 4.1, 4.3)
+        @test x ≈ 2.9 && y ≈ 4.3 && c.tmask[floor(Int, x + 1.5), floor(Int, y + 1.5), 1] == 1
+        # Random land masks and steps: never ends on land; unchanged when no land is crossed.
+        rng = Enoch.Random.Xoshiro(2)
+        m = deepcopy(g)
+        for trial in 1:2000
+            m.tmask[:, :, 1] .= rand(rng, 10, 8) .> 0.3
+            x0, y0 = 1 + 7 * rand(rng), 1 + 5 * rand(rng)
+            m.tmask[floor(Int, x0 + 1.5), floor(Int, y0 + 1.5), 1] = 1           # start in the ocean
+            x1, y1 = x0 + 3 * (rand(rng) - 0.5), y0 + 3 * (rand(rng) - 0.5)
+            xr, yr = Enoch.reflect_coast(m, x0, y0, x1, y1)
+            i, j = floor(Int, xr + 1.5), floor(Int, yr + 1.5)
+            @test !(1 <= i <= 10 && 1 <= j <= 8 && m.tmask[i, j, 1] == 0)
+            Enoch.first_land_face(m, Enoch.state_to_cell(m, x0, y0)..., Enoch.state_to_cell(m, x1, y1)...)[1] == 0 &&
+                @test (xr, yr) == (x1, y1)
+        end
+        # Advection against the coast: the particle stays in the water, active (default "reflect").
+        u0, dt = 1.0, 3600.0
+        g3 = bg(; land_border = true)
+        p = Particles([1.0], [0.0], [50.0])
+        advect!(p, fields(g3, u0, zeros(g3.nx, g3.ny, g3.nz)), g3; timestep_s = dt, duration_s = 100dt)
+        @test p.status[1] == ACTIVE && p.lon[1] < 1.95 && p.depth[1] == 50.0
+        @test BoundaryConditions().coast_reflect && !BoundaryConditions(; coast = "lost").coast_reflect
+    end
+
     @testset "losses at coast, bottom and open boundary" begin
         u0, dt = 1.0, 3600.0
         crossing_time(λ_face, λ0) = deg2rad(λ_face - λ0) * R_ADV / u0     # at the equator
+        lost = BoundaryConditions(; coast = "lost")
         for (land_border, status) in ((true, LOST_COAST), (false, LOST_OPEN_BOUNDARY))
             g3 = bg(; land_border)
             p = Particles([1.0], [0.0], [50.0])
             advect!(p, fields(g3, u0, zeros(g3.nx, g3.ny, g3.nz)), g3; timestep_s = dt,
-                    duration_s = 56dt)
+                    duration_s = 56dt, boundaries = lost)
             @test p.status[1] == status
             # Entered the outermost T cell (face at 1.95°) during the last step.
             @test 0 < p.time_lost[1] - crossing_time(1.95, 1.0) <= dt
@@ -108,7 +146,8 @@ end
         g3 = bg()
         g3.tmask[15:end, :, 2:end] .= 0
         p = Particles([1.0, 1.0], [0.0, 0.0], [150.0, 50.0])
-        advect!(p, fields(g3, u0, zeros(g3.nx, g3.ny, g3.nz)), g3; timestep_s = dt, duration_s = 56dt)
+        advect!(p, fields(g3, u0, zeros(g3.nx, g3.ny, g3.nz)), g3; timestep_s = dt, duration_s = 56dt,
+                boundaries = lost)
         @test p.status == [LOST_BOTTOM, LOST_COAST]
         @test 0 < p.time_lost[1] - crossing_time(1.35, 1.0) <= dt
 
@@ -155,7 +194,7 @@ end
                                            timestepper = "leapfrog")
         @test_throws ArgumentError advect!(p(), tvel, g3; timestep_s = 100.0, duration_s = 100.0,
                                            mode = "1d")
-        @test_throws ArgumentError BoundaryConditions(; coast = "reflect")
+        @test_throws ArgumentError BoundaryConditions(; coast = "sticky")
     end
 
     @testset "vortex-check tool" begin

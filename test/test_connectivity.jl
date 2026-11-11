@@ -184,6 +184,7 @@ end
                            "advection" => Dict("timestep_s" => 1800.0, "duration_s" => 172800.0,
                                                "tracking_duration_s" => 86400.0),
                            "diffusion" => Dict("kh_m2_s" => 50.0),
+                           "boundaries" => Dict("coast" => "lost"),          # losses exercise the path to the loss position
                            "output" => Dict{String, Any}("directory" => "traj", "output_interval_s" => 10800.0))
                 params = validate_parameters(raw, "advect")
                 run_advection(params; verbose = false)
