@@ -134,6 +134,42 @@ with diffusion uses the reflecting coast.
 - **Reading:** heavier (fluxes, volumes and layer thicknesses computed for
   every record), but hidden by background reading in these runs.
 
+### Trade-off: conservation versus smoothness of individual trajectories
+
+`cgrid_flux` conserves volume, but its velocity is discontinuous. Each
+component is constant across a cell and jumps at the faces parallel to it.
+`linear` is smooth but not volume-conserving.
+
+- **Time integration** (`examples/croco_swio/checks.jl`, 4 days forward then
+  backward, net displacement 93 km). RK4 drops from 4th to about 2nd order
+  across the jumps:
+
+  | | median | 95 % | max |
+  |---|---|---|---|
+  | `linear`, dt = 900 s | 2·10⁻⁵ m | 1.7·10⁻³ m | 0.09 m |
+  | `cgrid_flux`, dt = 900 s | 6·10⁻² m | 171 m | 10 km |
+  | `cgrid_flux`, dt = 1800 s | 0.5 m | 411 m | 26 km |
+
+- **Sub-cell representation:** neither scheme is the truth inside a cell.
+  Their trajectories differ by 0.4 km after 1 day (median), less than a
+  cell, then diverge chaotically.
+- **Vertical motion:** with `cgrid_flux`, ω has no horizontal variation
+  inside a cell. The particles' vertical velocity correlates at 0.93 with
+  CROCO's diagnosed w (`linear`: 0.997).
+- **When smoothness matters:**
+  - seeding clouds smaller than a cell, at short delays;
+  - diagnostics at sub-cell separations (pair dispersion, FTLE, mixing);
+  - single-trajectory accuracy (drifters).
+
+  For these, prefer `linear` with a small time step.
+- **For connectivity statistics:** these errors are random from particle to
+  particle and average out. The errors removed by `cgrid_flux` are
+  systematic (coastal losses or accumulation of about 9 % in 5 days, about
+  4 % density errors) and don't.
+- **Not yet quantified:** the size of the face jumps, and the effect of the
+  scheme on Tromelin connectivity compared with the ensemble spread
+  (report-INSTRUCT10c §7).
+
 ## Interpretation
 
 1. **Away from the coast, the scheme is nearly conservative on average.**
