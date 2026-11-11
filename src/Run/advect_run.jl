@@ -177,7 +177,7 @@ function member_velocity(params, grid::CrocoGrid, member)
     eltype, prefetch = storage_type(inp), uses_prefetch(inp)
     inp["load"] == "all" && (sources = map(s -> load_all_records(s; eltype), sources))
     nslots = required_slots(times, params["advection"]["timestep_s"]) + prefetch
-    velocity = CrocoVelocity(grid, sources...; nslots, interpolation = params["advection"]["interpolation"],
+    velocity = croco_velocity(grid, sources...; nslots, interpolation = params["advection"]["interpolation"],
                              eltype, prefetch)
     return velocity, origins[1]
 end

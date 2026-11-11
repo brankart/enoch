@@ -100,6 +100,40 @@ compared with day 0.
   - With diffusion, reflection is the correct boundary condition of the
     random walk. The remaining accumulation comes from the advection error.
 
+## Results with the flux-preserving scheme (INSTRUCT10c; `advect_*flux.toml`)
+
+`interpolation = "cgrid_flux"`. The run without diffusion uses
+`coast = "lost"`, to count the numerical crossings of the coast. The run
+with diffusion uses the reflecting coast.
+
+| 5 days (Mascarene / Madagascar) | `linear` | `cgrid_flux` |
+|---|---|---|
+| Index of dispersion, day 0 → 5 (no diffusion) | 1.00 → 1.10 / 1.10 | **1.00 → 0.99 / 1.01** |
+| Index of dispersion, day 0 → 5 (diffusion) | 1.00 → 1.07 / 1.07 | **1.00 → 1.02 / 1.01** |
+| Lost, released next to the coast (no diffusion, `lost`) | 8.7 % / 8.8 % | **0.028 % / 0.039 %** |
+| Lost, released 2 cells from the coast | 0.7 % / 0.6 % | 0.005 % / 0.007 % |
+| Lost in total | 2128 / 2386 | **9 / 12** (of 6·10⁶) |
+| Cells next to the coast, change from day 0 (diffusion + reflection) | +10.8 % / +9.2 % | **+2.5 % / +0.3 %** |
+| Same, no diffusion | −0.1 % / −2.6 % (`lost`); +8.8 % / +7.6 % (`reflect`) | +0.5 % / −1.9 % (`lost`, almost no loss) |
+| Bottom layer, change (no diffusion) | +1.3 % / +1.6 % | +0.3 % / +0.7 % |
+| Interior away from the coast | 1.002 / 0.999 | 1.002 / 1.001 |
+| Stepping time (6·10⁶ particles, 8 threads; no diffusion, diffusion) | 178–193 s, 216–227 s | 155–185 s, 203–217 s |
+
+- **Uniformity:** the spurious cell-scale convergence of `linear` (index of
+  dispersion 1.10, about 4 % rms) disappears. Densities stay Poisson.
+- **Coastal losses:** 300 times fewer. The remaining 9 and 12 particles are
+  explained by time stepping (overshoot over one step) and by the straight
+  path of the coast test.
+- **Coastal cells:** no accumulation with the reflecting coast.
+  - **Transient dip:** they dip by 3–4 % on day 1, then recover towards
+    their day-0 value.
+  - **Hypothesis (not verified):** the seeding is uniform with the bottom
+    interpolated bilinearly, while the scheme's invariant distribution is
+    uniform in index space with the cell volume (bathymetry at the cell
+    centre). The two differ near the coast, and the distribution adjusts.
+- **Reading:** heavier (fluxes, volumes and layer thicknesses computed for
+  every record), but hidden by background reading in these runs.
+
 ## Interpretation
 
 1. **Away from the coast, the scheme is nearly conservative on average.**

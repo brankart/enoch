@@ -150,6 +150,15 @@ end
                                         boundaries = BoundaryConditions(; surface = "reflect", bottom = "reflect"))
         @test same && seen
         @test count(==(ACTIVE), p.status) > 0
+        # Flux-preserving scheme: same on both devices.
+        mkf() = Enoch.croco_velocity(g, field(nx - 1, ny, N, k -> -0.2k), field(nx, ny - 1, N, k -> 0.15),
+                                     field(nx, ny, N + 1, k -> 1e-4 * (2 - k)), field(nx, ny, 1, k -> 0.3k);
+                                     interpolation = "cgrid_flux")
+        same, seen, p = compare_devices(cloud(300, 0.0, 45.0, 2.0, 50.0), mkf, g;
+                                        timestep_s = 1800.0, duration_s = 86400.0,
+                                        diffusion = RandomWalk(; kh_m2_s = 10.0, kv_m2_s = 1e-4, seed = 2),
+                                        boundaries = BoundaryConditions(; surface = "reflect", bottom = "reflect"))
+        @test same && seen && count(==(ACTIVE), p.status) > 0
     end
     @testset "tracking duration, release order, step offset" begin
         g = RegularLonLatCGrid(; lon_min_deg = -3.0, lon_max_deg = 3.0, lat_min_deg = 42.0,

@@ -47,6 +47,7 @@ include("Fields/field_window.jl")
 include("Fields/velocity_fields.jl")
 include("Fields/tracer_sampler.jl")
 include("Fields/croco_velocity.jl")
+include("Fields/croco_flux_velocity.jl")
 
 include("Interpolation/index_search.jl")
 include("Interpolation/linear.jl")

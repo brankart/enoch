@@ -1,0 +1,43 @@
+# Advection of the uniform seeding, member 1, 5 days, daily output.
+# Flux-preserving scheme (INSTRUCT10c), with diffusion, reflecting coast.
+
+[input]
+grid_file = "data/croco_grid_swio2.nc"
+grid_type = "croco"
+u_files = "data/{member}swio_test_avg.nc"
+v_files = "data/{member}swio_test_avg.nc"
+w_files = "data/{member}swio_test_avg.nc"
+u_var = "u"
+v_var = "v"
+w_var = "omega"
+zeta_var = "zeta"
+time_var = "time"
+
+[ensemble]
+members = [1]
+member_digits = 3
+
+[particles]
+labels = ["mascarene", "madagascar"]
+files = "output/particles_{label}.nc"
+
+[advection]
+timestepper = "rk4"
+interpolation = "cgrid_flux"
+timestep_s = 1800.0
+duration_s = 432000.0      # 5 days
+start_time_s = 31536150.0
+
+[boundaries]
+coast = "reflect"
+surface = "reflect"
+bottom = "reflect"
+
+[output]
+directory = "output/diffusion_flux"
+output_interval_s = 86400.0
+overwrite = true
+
+[diffusion]
+kh_m2_s = 10.0
+kv_m2_s = 1e-3

@@ -317,4 +317,94 @@ zeros_src(g, nx, ny, nz, times) = ConstantRecords(zeros(nx, ny, nz), times)
         @test density_ratio(st[2]) == (1.0, sqrt(20) / 20) && dispersion(st[2]) == 0.0
         @test dispersion(st[1]) == (0 + 100) / 20
     end
+    @testset "flux-preserving scheme cgrid_flux" begin
+        g, = croco_test_grid(0.5)
+        nx, ny, N = g.nx, g.ny, N_TEST
+        Hz = Enoch.layer_thickness(g, zeros(nx, ny))
+        pm, pn = 1 ./ g.horizontal.e1.t, 1 ./ g.horizontal.e2.t
+        # Volume fluxes from a discrete streamfunction ψ at cell corners
+        # (0 on the land border): exactly divergence-free, no flux through land.
+        ψ(I, J) = (1 <= I <= nx - 1 && 1 <= J <= ny - 1) ?
+                  sin(π * (I - 1) / (nx - 2)) * sin(π * (J - 1) / (ny - 2)) : 0.0
+        layer(k) = 0.5 + k / N
+        Uf(i, j, k) = 2e6 * layer(k) * (ψ(i, j) - ψ(i, j - 1))
+        Vf(i, j, k) = -2e6 * layer(k) * (ψ(i, j) - ψ(i - 1, j))
+        ocean = g.tmask[:, :, 1] .== 1
+        u = [ocean[i, j] && ocean[i+1, j] ? Uf(i, j, k) * (pn[i, j] + pn[i+1, j]) / (Hz[i, j, k] + Hz[i+1, j, k]) : 0.0
+             for i in 1:nx-1, j in 1:ny, k in 1:N]
+        v = [ocean[i, j] && ocean[i, j+1] ? Vf(i, j, k) * (pm[i, j] + pm[i, j+1]) / (Hz[i, j, k] + Hz[i, j+1, k]) : 0.0
+             for i in 1:nx, j in 1:ny-1, k in 1:N]
+        times = [0.0, 864000.0]
+        src(a) = ArrayRecords(cat(a, a; dims = 4), times)
+        sources() = (src(u), src(v), ConstantRecords(zeros(nx, ny, N + 1), times), ConstantRecords(zeros(nx, ny, 1), times))
+        flux = Enoch.croco_velocity(g, sources()...; interpolation = "cgrid_flux")
+        lin = Enoch.croco_velocity(g, sources()...; interpolation = "linear")
+        @test flux isa Enoch.CrocoFluxVelocity && lin isa CrocoVelocity
+        ensure_window!(flux, 0.0, 1.0); ensure_window!(lin, 0.0, 1.0)
+        # Records: fluxes as constructed, volumes Hz/(pm pn).
+        @test flux.u.data[5, 6, 3, 1] ≈ Uf(5, 6, 3) && flux.v.data[7, 4, 2, 1] ≈ Vf(7, 4, 2)
+        @test flux.volume.data[5, 6, 3, 1] ≈ Hz[5, 6, 3] / (pm[5, 6] * pn[5, 6])
+        @test flux.u.data[1, 6, 3, 1] == 0 && all(==(0), flux.w.data[:, :, 1, 1])     # land face, bottom
+        # Formula of the cell (a = 0.3, b = 0.6, c = 0.25 in cell (5, 6, 3)).
+        ξ, η, κ = 4.5 + 0.3, 5.5 + 0.6, 2.25
+        J = Hz[5, 6, 3] / (pm[5, 6] * pn[5, 6])
+        dξ, dη, dκ = Enoch.velocity_at(flux, ξ, η, κ, 0.0)
+        @test dξ ≈ (0.7 * Uf(4, 6, 3) + 0.3 * Uf(5, 6, 3)) / J
+        @test dη ≈ (0.4 * Vf(5, 5, 3) + 0.6 * Vf(5, 6, 3)) / J && dκ == 0
+        # Divergence-free in index space inside cells (finite differences), unlike "linear".
+        div(vel, ξ, η, κ; h = 1e-4) =
+            (Enoch.velocity_at(vel, ξ + h, η, κ, 0.0)[1] - Enoch.velocity_at(vel, ξ - h, η, κ, 0.0)[1] +
+             Enoch.velocity_at(vel, ξ, η + h, κ, 0.0)[2] - Enoch.velocity_at(vel, ξ, η - h, κ, 0.0)[2]) / 2h
+        scale(vel, ξ, η, κ) = abs(Enoch.velocity_at(vel, ξ, η, κ, 0.0)[1]) + abs(Enoch.velocity_at(vel, ξ, η, κ, 0.0)[2])
+        rng = Enoch.Random.Xoshiro(1)
+        dflux, dlin = Float64[], Float64[]
+        for _ in 1:200
+            i, j = rand(rng, 3:nx-2), rand(rng, 3:ny-2)
+            ξ, η, κ = i - 0.5 + 0.1 + 0.8rand(rng), j - 0.5 + 0.1 + 0.8rand(rng), 0.5 + (N - 1) * rand(rng)
+            push!(dflux, abs(div(flux, ξ, η, κ)) / scale(flux, ξ, η, κ))
+            push!(dlin, abs(div(lin, ξ, η, κ)) / scale(lin, ξ, η, κ))
+        end
+        @test maximum(dflux) < 1e-6 && maximum(dlin) > 1e-3
+        # No flux through land faces: velocity toward land vanishes at the face.
+        @test Enoch.velocity_at(flux, 1.5, 6.0, 3.5, 0.0)[1] == 0
+        # Uniform per unit volume stays uniform; no particle reaches land (coast lost).
+        # Seeding: cell drawn with probability ∝ its volume J, position uniform
+        # in the cell in index space (the invariant density of the scheme).
+        rngp = Enoch.Random.Xoshiro(3)
+        n = 40000
+        Jc = [2 <= i <= nx - 1 && 2 <= j <= ny - 1 ? flux.volume.data[i, j, k, 1] : 0.0 for i in 1:nx, j in 1:ny, k in 1:N]
+        cdf = cumsum(vec(Jc)) ./ sum(Jc)
+        lon, lat, dep = zeros(n), zeros(n), zeros(n)
+        for q in 1:n
+            c = CartesianIndices(Jc)[searchsortedfirst(cdf, rand(rngp))]
+            i, j, k = Tuple(c)
+            ξ, η, κ = i - 0.5 + rand(rngp), j - 0.5 + rand(rngp), k - 1 + rand(rngp)
+            lon[q], lat[q] = Enoch.grid_lonlat(g, ξ, η)
+            dep[q] = -z_of_kappa(g, κ, Enoch.bathymetry(g, ξ, η), 0.0)
+        end
+        function dispersion_after(vel)
+            p = Particles(lon, lat, dep)
+            advect!(p, vel, g; timestep_s = 3600.0, duration_s = 5 * 86400.0,
+                    boundaries = BoundaryConditions(; coast = "lost"))
+            V = cell_volumes(g, zeros(nx, ny))
+            cnt0, cnt = zeros(Int, nx, ny, N), zeros(Int, nx, ny, N)
+            zw = FieldWindow(ConstantRecords(zeros(nx, ny, 1), times)); ensure_window!(zw, 0.0, 0.0)
+            for q in 1:n
+                i, j, k, _ = particle_cell(g, zw, lon[q], lat[q], dep[q], 0.0); i > 0 && (cnt0[i, j, k] += 1)
+                i, j, k, _ = particle_cell(g, zw, p.lon[q], p.lat[q], p.depth[q], 0.0); i > 0 && (cnt[i, j, k] += 1)
+            end
+            interior = [2 <= i <= nx - 1 && 2 <= j <= ny - 1 ? 1 : 0 for i in 1:nx, j in 1:ny, k in 1:N]
+            rho0 = sum(cnt0) / sum(V[interior .== 1])
+            d0 = dispersion(uniformity_stats(cnt0, V, rho0, interior, 1; min_lambda = 1)[1])
+            d1 = dispersion(uniformity_stats(cnt, V, rho0, interior, 1; min_lambda = 1)[1])
+            return d0, d1, count(!=(ACTIVE), p.status)
+        end
+        d0, d1, lost = dispersion_after(Enoch.croco_velocity(g, sources()...; interpolation = "cgrid_flux"))
+        @test lost == 0 && abs(d1 - d0) < 0.1
+        # Errors: other grids.
+        r = RegularLonLatCGrid(; lon_min_deg = 0.0, lon_max_deg = 2.0, lat_min_deg = 0.0, lat_max_deg = 2.0,
+                                 dlon_deg = 0.5, dlat_deg = 0.5, nz = 1, depth_max_m = 10.0)
+        @test_throws ArgumentError Enoch.GriddedVelocity(r, (ConstantRecords(zeros(5, 5, 1), [0.0]) for _ in 1:3)...;
+                                                          interpolation = "cgrid_flux")
+    end
 end

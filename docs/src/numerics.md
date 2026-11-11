@@ -130,8 +130,7 @@ Each component is interpolated from its own C-grid points:
 This scheme is not flux-consistent with the C-grid (unlike Parcels' C-grid
 scheme, Delandmeter & van Sebille 2019, GMD 12, 3571–3584): the interpolated
 velocity is not exactly non-divergent and its normal component at a coast is
-not exactly 0. Another scheme can be added as a new `interpolation_scheme`
-(see `src/Interpolation/linear.jl`).
+not exactly 0. On CROCO grids, `cgrid_flux` (below) is.
 
 ### Measured: uniformity and coastal losses (SWIO, `validation/uniformity_swio`)
 
@@ -154,6 +153,87 @@ relative to the free surface) were advected for 5 days with member 1
 
 These results motivate a flux-preserving scheme and a reflecting coast; see
 the validation README for the tables.
+
+## Velocity interpolation: scheme `cgrid_flux` (CROCO grids; `src/Fields/croco_flux_velocity.jl`)
+
+Flux-preserving C-grid scheme, after Parcels v2 (Delandmeter & van Sebille
+2019), in the index space (ξ, η, κ) of the advection.
+
+**Cell and fluxes.** Cell (i, j, k) is ξ ∈ [i − ½, i + ½], η ∈ [j − ½, j + ½],
+κ ∈ [k − 1, k]. Its face volume fluxes [m³ s⁻¹] and its volume use CROCO's
+own discrete definitions (those of its continuity equation):
+
+    U = u · (Hz(i) + Hz(i+1))/2 · 2/(pn(i) + pn(i+1))
+    V = v · (Hz(j) + Hz(j+1))/2 · 2/(pm(j) + pm(j+1))
+    W = ω / (pm pn)         (0 at the bottom and at the surface)
+    J = Hz / (pm pn)
+
+- **Layer thickness:** Hz = z_w(k) − z_w(k−1), computed with h and the ζ
+  of the same record.
+- **Land:** faces with a land side carry no flux.
+
+**Velocity in the cell.** With a, b, c ∈ [0, 1] the position in the cell:
+
+    dξ/dt = [(1 − a) U_west + a U_east] / J
+    dη/dt = [(1 − b) V_south + b V_north] / J
+    dκ/dt = [(1 − c) W_bottom + c W_top] / J
+
+- **Structure:** each component is linear along its own direction and
+  constant across it. The normal flux is continuous across faces.
+- **Time:** fluxes and volumes are interpolated linearly in time.
+- **Free surface:** interpolated as with `linear`, for the depth of the
+  particles.
+
+**Properties.**
+- **Divergence-free:** the index-space divergence in a cell is
+  (ΔU + ΔV + ΔW)/J, i.e. the model's continuity residual.
+  - **On the SWIO daily means:** the residual is about 10⁻⁵ of the face
+    fluxes (median; 10⁻³ at p99), and the free-surface term 5·10⁻⁷.
+  - **Consequence:** a distribution uniform per unit volume stays uniform.
+- **Boundaries:** no flux through land faces, the bottom or the surface, so
+  no crossing in exact integration. Time stepping can still overshoot
+  rarely.
+- **Same results on the GPU code path** (`serial` device, tested).
+
+**Measured on SWIO** (`validation/uniformity_swio`, 6·10⁶ particles, 5 days),
+against `linear`:
+- **Uniformity:** the index of dispersion stays at 1.00 ± 0.02 (`linear`:
+  1.10).
+- **Coastal losses** (`coast = "lost"`, no diffusion): 0.03–0.04 % of the
+  particles starting next to the coast, against 8.7 %.
+- **With the reflecting coast:** no accumulation in coastal cells (+0.3 to
+  +2.5 %, against +9 to +11 %).
+- **Trajectories:** they differ from `linear` by 0.4 km (median) after 1
+  day on the SWIO example, less than a cell (9.2 km).
+- **Cost:** stepping is 0.8–1.0 × that of `linear`. Reading costs more but
+  is hidden by background reading.
+
+**Trade-off: smoothness.** The tangential components jump at cell faces, and
+within a cell the vertical velocity has no horizontal variation.
+Trajectories are therefore less smooth than with `linear`, and RK4 loses its
+high order across faces. Measured on SWIO (`examples/croco_swio/checks.jl`,
+6000 particles, net displacement 93 km in 4 days):
+
+| Forward + backward 4 days | `linear`, dt = 900 s | `cgrid_flux`, dt = 300 s | 900 s | 1800 s |
+|---|---|---|---|---|
+| Return error, median | 2·10⁻⁵ m | 6·10⁻³ m | 6·10⁻² m | 0.5 m |
+| Return error, 95 % | 1.7·10⁻³ m | 64 m | 171 m | 411 m |
+| Return error, max | 0.09 m | 6 km | 10 km | 26 km |
+
+- **Order:** the median error decreases about as dt², i.e. second order.
+- **Size:** at dt = 1800 s, 95 % of the errors stay below 0.4 % of the
+  displacement. That is far below the spread from diffusion (Kh = 10 m² s⁻¹:
+  about 2.6 km in 4 days) and below the ensemble spread.
+- **Vertical velocity:** the particles' vertical velocity correlates at
+  0.93 with the w diagnosed by CROCO (`linear`: 0.997).
+- **Choice:**
+  - `cgrid_flux` removes the systematic errors at the coast and in
+    uniformity, which matters for connectivity statistics.
+  - `linear` gives smoother individual trajectories.
+  - A smaller time step reduces the error of `cgrid_flux`.
+
+**Not yet implemented** for NEMO z-level or regular grids: they need a
+vertical index coordinate with partial bottom cells.
 
 ## Tracer interpolation: scheme `masked_linear` (`src/Interpolation/masked.jl`)
 
