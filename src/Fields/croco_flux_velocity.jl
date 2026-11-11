@@ -30,16 +30,22 @@
 """
     ThicknessCache()
 
-Layer thicknesses Hz of the last record used, shared by the four flux
-record sources of a velocity (each record then reads ζ and computes Hz
-once). Thread-safe (records may be read in the background).
+Work arrays shared by the four flux record sources of a velocity: the layer
+thicknesses Hz of the last record used (each record then reads ζ and
+computes Hz once), ζ, and the raw record as read. Allocated once, at the
+first load, and reused for every record (no temporary arrays per record).
+A load holds the lock for its whole duration, so the sources may be read in
+the background (they are then loaded one at a time; their files are read
+one at a time anyway).
 """
 mutable struct ThicknessCache
     record :: Int
     Hz :: Array{Float64, 3}
+    zeta :: Array{Float64, 3}
+    raw :: Vector{Float64}
     lock :: ReentrantLock
 end
-ThicknessCache() = ThicknessCache(0, zeros(0, 0, 0), ReentrantLock())
+ThicknessCache() = ThicknessCache(0, zeros(0, 0, 0), zeros(0, 0, 0), Float64[], ReentrantLock())
 
 """
     CrocoFluxRecords(kind, source, zeta, grid, cache = ThicknessCache())
@@ -76,11 +82,15 @@ record_times(s::CrocoFluxRecords) = record_times(s.source)
 record_size(s::CrocoFluxRecords) = s.size3
 
 # Layer thicknesses Hz (nx, ny, N) [m] for the free surface ζ (0 on land).
-function layer_thickness(g::CrocoGrid, ζ)
-    Hz = zeros(g.nx, g.ny, g.nz)
+layer_thickness(g::CrocoGrid, ζ) = layer_thickness!(zeros(g.nx, g.ny, g.nz), g, ζ)
+
+function layer_thickness!(Hz, g::CrocoGrid, ζ)
     Threads.@threads for j in 1:g.ny
         for i in 1:g.nx
-            g.tmask[i, j, 1] == 1 || continue
+            if g.tmask[i, j, 1] != 1
+                Hz[i, j, :] .= 0
+                continue
+            end
             h, z = g.h[i, j], ζ[i, j]
             for k in 1:g.nz
                 Hz[i, j, k] = z_w(g, k, h, z) - z_w(g, k - 1, h, z)
@@ -91,48 +101,58 @@ function layer_thickness(g::CrocoGrid, ζ)
 end
 
 function load_record!(dest, s::CrocoFluxRecords, n)
-    g = s.grid
-    nx, ny, N = g.nx, g.ny, g.nz
-    Hz = lock(s.cache.lock) do
-        if s.cache.record != n
-            ζ = zeros(nx, ny, 1)
-            load_record!(ζ, s.zeta, n)
-            s.cache.Hz = layer_thickness(g, view(ζ, :, :, 1))
-            s.cache.record = n
-        end
-        s.cache.Hz
+    lock(s.cache.lock) do
+        load_flux_record!(dest, s, n)
     end
+    return dest
+end
+
+# Called with the cache lock held.
+function load_flux_record!(dest, s::CrocoFluxRecords, n)
+    g, c = s.grid, s.cache
+    nx, ny, N = g.nx, g.ny, g.nz
+    if size(c.Hz) != (nx, ny, N)
+        c.Hz, c.zeta, c.raw, c.record = zeros(nx, ny, N), zeros(nx, ny, 1), zeros(nx * ny * (N + 1)), 0
+    end
+    if s.kind != :w && c.record != n
+        c.record = 0                                   # Hz invalid if the computation fails
+        load_record!(c.zeta, s.zeta, n)
+        layer_thickness!(c.Hz, g, view(c.zeta, :, :, 1))
+        c.record = n
+    end
+    Hz = c.Hz
     m = g.tmask
-    pm, pn = 1 ./ g.horizontal.e1.t, 1 ./ g.horizontal.e2.t
+    e1, e2 = g.horizontal.e1.t, g.horizontal.e2.t      # pm = 1/e1, pn = 1/e2
     fill!(dest, 0)
     if s.kind == :volume
         Threads.@threads for k in 1:N
             for j in 1:ny, i in 1:nx
-                dest[i, j, k] = m[i, j, 1] * Hz[i, j, k] / (pm[i, j] * pn[i, j])
+                dest[i, j, k] = m[i, j, 1] * Hz[i, j, k] / ((1 / e1[i, j]) * (1 / e2[i, j]))
             end
         end
         return dest
     end
-    raw = zeros(record_size(s.source))
+    sz = record_size(s.source)
+    raw = reshape(view(c.raw, 1:prod(sz)), sz)
     load_record!(raw, s.source, n)
     if s.kind == :u
         Threads.@threads for k in 1:N
             for j in 1:ny, i in 1:nx-1
                 m[i, j, 1] * m[i+1, j, 1] == 1 || continue
-                dest[i, j, k] = raw[i, j, k] * (Hz[i, j, k] + Hz[i+1, j, k]) / (pn[i, j] + pn[i+1, j])
+                dest[i, j, k] = raw[i, j, k] * (Hz[i, j, k] + Hz[i+1, j, k]) / (1 / e2[i, j] + 1 / e2[i+1, j])
             end
         end
     elseif s.kind == :v
         Threads.@threads for k in 1:N
             for j in 1:ny-1, i in 1:nx
                 m[i, j, 1] * m[i, j+1, 1] == 1 || continue
-                dest[i, j, k] = raw[i, j, k] * (Hz[i, j, k] + Hz[i, j+1, k]) / (pm[i, j] + pm[i, j+1])
+                dest[i, j, k] = raw[i, j, k] * (Hz[i, j, k] + Hz[i, j+1, k]) / (1 / e1[i, j] + 1 / e1[i, j+1])
             end
         end
     else                                   # :w, levels 0..N at k + 1; 0 at the bottom and the surface
         Threads.@threads for k in 1:N-1
             for j in 1:ny, i in 1:nx
-                dest[i, j, k+1] = m[i, j, 1] * raw[i, j, k+1] / (pm[i, j] * pn[i, j])
+                dest[i, j, k+1] = m[i, j, 1] * raw[i, j, k+1] / ((1 / e1[i, j]) * (1 / e2[i, j]))
             end
         end
     end

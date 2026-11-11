@@ -50,7 +50,16 @@ between members come from the velocity fields only.
   D per part.
 - **Same results:** a file not sorted by release time gives the same
   trajectories, with more work: every particle is visited at every step,
-  and the output buffer may hold all trajectories (warning above 4 GiB).
+  and the output buffer may cover all particles (warning above 4 GiB).
+- **Output memory:** with several release times, the trajectory writer
+  keeps only blocks of 8 observations per particle in memory (2 blocks:
+  16 values per variable and particle). Completed blocks are written
+  together, at the latest about every 8 observations. Memory therefore does
+  not grow with the tracking duration. Measured (synthetic part of 570 000
+  particles released over 17 days, 181 daily observations, Float64): peak
+  memory 1.5 GiB instead of 5.2 GiB with the previous whole-trajectory
+  buffer, writing 5.9–7.3 s instead of 8.4–8.6 s, identical file contents.
+  The files are chunked as blocks of 8 observations × 8192 trajectories.
 - **Measured on SWIO** (60 000 particles released over 6 days, D = 3 days,
   member 2, 3 threads): stepping takes 2.4 s with the sorted file and 3.7 s
   with the same particles in reverse order.

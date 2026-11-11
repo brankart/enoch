@@ -504,17 +504,18 @@ end
     end
 end
 
-@testset "trajectory writer: window of whole trajectories" begin
+@testset "trajectory writer: blocks of observations per particle" begin
     # 6000 particles released one per step, 1100 observations each (one per
-    # step): the buffer grows, and complete trajectories are written in several
-    # blocks while the window moves; values encode (particle, observation).
+    # step): the buffer grows, holds 2 blocks of observations per particle
+    # (not whole trajectories), and the window moves in several steps; values
+    # encode (particle, observation).
     n, nobs = 6000, 1100
     p = Particles(zeros(n), zeros(n), zeros(n); release_time = 10.0 .* (1:n))
     p.status .= ACTIVE
     mktempdir() do dir
         path = joinpath(dir, "w.nc")
         w = open_trajectory_file(path, p, nobs; obs_interval_s = 10.0, time_units = "seconds since 2000-01-01")
-        @test !w.by_obs && size(w.lon, 2) < n
+        @test !w.by_obs && size(w.lon, 2) < n && size(w.lon, 1) == 16      # 2 blocks of 8 observations
         caps, firsts = Int[], Int[]
         for step in 1:(n + nobs - 1)
             for i in max(1, step - nobs + 1):min(n, step)
@@ -531,6 +532,61 @@ end
             @test ds["lon"].var[:, :] == [i + 1e-4 * k for k in 1:nobs, i in 1:n]
             @test ds["time"].var[:, :] == [10.0 * i + 10.0 * (k - 1) for k in 1:nobs, i in 1:n]
             @test ds.attrib["obs_interval_s"] == 10.0
+        end
+    end
+end
+
+@testset "trajectory writer: unordered release, tracers, observations not recorded" begin
+    # Particles in random release order, groups of particles recorded per
+    # observation as in the run loop; some lost (fill values after their
+    # loss), the run stops before the last observations of the latest
+    # particles. The file must hold exactly what was recorded.
+    n, nobs, every = 700, 37, 3
+    rng_perm = [mod(17i, n) + 1 for i in 1:n]           # a fixed permutation
+    step0 = rng_perm .- 1                               # release step of each particle
+    p = Particles(zeros(n), zeros(n), zeros(n); release_time = 5.0 .* step0)
+    nsteps = 600                                        # particles released after step 600 - 108 lose observations
+    lost_step = [i % 50 == 0 ? step0[i] + 40 : typemax(Int) for i in 1:n]
+    expected_lon = fill(NaN, nobs, n)
+    expected_tr = fill(NaN, nobs, n)
+    mktempdir() do dir
+        path = joinpath(dir, "u.nc")
+        w = open_trajectory_file(path, p, nobs; obs_interval_s = 5.0 * every,
+                                 time_units = "seconds since 2000-01-01",
+                                 tracers = ["temp" => Dict{String, Any}("units" => "degC")])
+        @test !w.by_obs && size(w.lon, 1) == 16
+        for step in 0:nsteps
+            for i in 1:n
+                step >= step0[i] && step < lost_step[i] && (p.status[i] = ACTIVE)
+                step >= lost_step[i] && (p.status[i] = LOST_COAST; p.time_lost[i] = 5.0 * lost_step[i])
+            end
+            groups = Dict{Int, Vector{Int}}()
+            for i in 1:n
+                age = step - step0[i]
+                0 <= age <= (nobs - 1) * every && age % every == 0 || continue
+                push!(get!(groups, age ÷ every + 1, Int[]), i)
+            end
+            for k in sort!(collect(keys(groups)))
+                idx = groups[k]
+                for i in idx
+                    p.lon[i] = i + 1e-3 * k
+                    if step <= lost_step[i]
+                        expected_lon[k, i] = p.lon[i]
+                        expected_tr[k, i] = -p.lon[i]
+                    end
+                end
+                record!(w, p, 5.0 * step, idx, k, ([step <= lost_step[i] ? -p.lon[i] : NaN for i in idx],))
+            end
+            flush_done!(w, 0)                           # unordered: the window never moves
+        end
+        close_trajectory_file!(w, p)
+        NCDataset(path) do ds
+            @test isequal(ds["lon"].var[:, :], expected_lon)
+            @test isequal(ds["temp"].var[:, :], expected_tr)
+            t = ds["time"].var[:, :]
+            @test isequal(t, [isnan(expected_lon[k, i]) ? NaN : 5.0 * step0[i] + 15.0 * (k - 1)
+                              for k in 1:nobs, i in 1:n])
+            @test count(isnan, expected_lon) > n             # observations missing (lost, end of run)
         end
     end
 end

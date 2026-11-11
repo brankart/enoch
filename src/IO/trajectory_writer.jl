@@ -20,18 +20,24 @@
 # (_FillValue = NaN). The position where a particle was lost is in
 # lon_lost/lat_lost/depth_lost even when it falls between observations.
 #
-# Buffering (the buffer holds observations first_obs.. of particles
-# first_col..):
+# Buffering (buffers of (rows, particles), column c holding particle
+# first_col + c - 1):
 # - one release time for all particles: blocks of `buffer_obs` observations
 #   of all particles, written when full (all particles reach observation k
 #   at the same step);
-# - otherwise: whole trajectories of a window of consecutive particles,
-#   written once `flush_done!` reports that all particles before a given
-#   index have passed their last observation. With particles ordered by
-#   release time, the window holds about the particles released during one
-#   tracking duration (memory: up to about 2 × that number × nobs × the
-#   bytes of the variables); otherwise it may grow to the whole set (warning
-#   when it holds more than half of the particles and WINDOW_WARNING_BYTES).
+# - otherwise: blocks of B = `buffer_obs ÷ 2` observations per particle
+#   (block m holds observations mB + 1 .. mB + B, of the particle's own
+#   release), in two halves of the buffer (block m in half m mod 2). A
+#   completed block stays in the buffer until it is written, together with
+#   the other completed blocks, as hyperslabs (block m, consecutive
+#   particles); this happens at the latest when the particle starts block
+#   m + 2 in the same half, i.e. about every B observations. The columns
+#   follow a window of consecutive particles, which moves once `flush_done!`
+#   reports that all particles before a given index have their last
+#   observation. Memory: 2B rows × the particles in the window (about the
+#   particles released during one tracking duration), independent of the
+#   number of observations. The values written are the same in both modes;
+#   only the chunk layout of the file differs.
 
 mutable struct TrajectoryWriter{T <: AbstractFloat}
     ds :: NCDataset
@@ -39,15 +45,19 @@ mutable struct TrajectoryWriter{T <: AbstractFloat}
     nobs :: Int
     obs_interval :: Float64        # [s], signed
     release_time :: Vector{Float64}
-    by_obs :: Bool                 # buffer blocks of observations (one release time) or trajectories
-    lon :: Matrix{T}               # buffer (observations, particles)
+    by_obs :: Bool                 # blocks of observations of all particles (one release time) or per particle
+    block_obs :: Int               # observations per block (B)
+    lon :: Matrix{T}               # buffer (rows, particles)
     lat :: Matrix{T}
     depth :: Matrix{T}
     tracer_names :: Vector{String}
     tracers :: Vector{Matrix{T}}   # buffers per tracer
-    first_obs :: Int               # observation of buffer row 1
+    first_obs :: Int               # by_obs: observation of buffer row 1
     first_col :: Int               # particle index of buffer column 1 (earlier ones are written)
-    min_flush :: Int               # by trajectories: write at least this many at once
+    block :: Matrix{Int}           # per particle: block held in half h (2, columns), -1 = empty
+    complete :: Matrix{Bool}       # per particle: the block of half h has its last observation
+    npending :: Int                # number of complete blocks in the buffer
+    min_flush :: Int               # per particle: move the window by at least this many particles
     warned :: Bool
 end
 
@@ -88,13 +98,16 @@ function open_trajectory_file(path, p::Particles, nobs; obs_interval_s, source =
         defVar(ds, "trajectory", Int64.(p.id), ("trajectory",);
                attrib = ["cf_role" => "trajectory_id", "long_name" => "particle id"])
         by_obs = ntraj > 0 && all(==(p.release_time[1]), p.release_time)
-        # Chunks: blocks of observations of many particles, or whole
-        # trajectories (about 2^20 values).
-        B = min(buffer_obs, nobs)
-        cols = by_obs ? max(1, min(ntraj, 65536)) : clamp(2^20 ÷ nobs, 1, max(ntraj, 1))
+        # Chunks: the blocks of observations of the buffer, over many
+        # particles (one release time; about 2^20 values), or over fewer
+        # particles (2^16 values: a block of consecutive particles written
+        # at once usually spans several chunks, and partial chunks stay small).
+        buffer_obs >= 2 || throw(ArgumentError("buffer_obs must be ≥ 2"))
+        B = by_obs ? min(buffer_obs, nobs) : min(buffer_obs ÷ 2, nobs)
+        cols = by_obs ? max(1, min(ntraj, 65536)) : clamp(2^16 ÷ B, 1, max(ntraj, 1))
         def2d(name, type, attrib) =
             defVar(ds, name, type, ("obs", "trajectory"); fillvalue = type(NaN),
-                   chunksizes = [by_obs ? B : nobs, cols], deflatelevel = deflate_level, attrib)
+                   chunksizes = [B, cols], deflatelevel = deflate_level, attrib)
         def2d("time", Float64, ["units" => time_units, "standard_name" => "time", "axis" => "T"])
         def2d("lon", T, ["units" => "degrees_east", "standard_name" => "longitude", "axis" => "X"])
         def2d("lat", T, ["units" => "degrees_north", "standard_name" => "latitude", "axis" => "Y"])
@@ -115,11 +128,13 @@ function open_trajectory_file(path, p::Particles, nobs; obs_interval_s, source =
         defVar(ds, "source", Int32.(source), ("trajectory",);
                attrib = ["long_name" => "release site index (0 = undefined)"])
 
-        rows, cap = by_obs ? (B, ntraj) : (nobs, min(ntraj, max(cols, 1024)))
+        rows, cap = by_obs ? (B, ntraj) : (2B, min(ntraj, 1024))
         buffer() = fill(T(NaN), rows, cap)
+        ncap = by_obs ? 0 : cap
         return TrajectoryWriter{T}(ds, String(path), nobs, Float64(obs_interval_s), copy(p.release_time),
-                                   by_obs, buffer(), buffer(), buffer(), [String(first(tr)) for tr in tracers],
-                                   [buffer() for _ in tracers], 1, 1, cols, false)
+                                   by_obs, B, buffer(), buffer(), buffer(), [String(first(tr)) for tr in tracers],
+                                   [buffer() for _ in tracers], 1, 1, fill(-1, 2, ncap), fill(false, 2, ncap),
+                                   0, 1024, false)
     catch
         close(ds)
         rethrow()
@@ -127,21 +142,23 @@ function open_trajectory_file(path, p::Particles, nobs; obs_interval_s, source =
 end
 
 buffer_columns(w::TrajectoryWriter) = size(w.lon, 2)
+buffers(w::TrajectoryWriter) = (w.lon, w.lat, w.depth, w.tracers...)
 
-# Make room in the buffer for particle i.
+# Per particle: make room in the buffer for particle i.
 function ensure_column!(w::TrajectoryWriter{T}, i) where {T}
     i >= w.first_col || throw(ArgumentError("particle $i of $(w.path) is already written"))
     need = i - w.first_col + 1
     cap = buffer_columns(w)
     need <= cap && return w
     newcap = min(max(cap + cap ÷ 2, need), length(w.release_time) - w.first_col + 1)
-    grow(b) = (g = fill(T(NaN), w.nobs, newcap); copyto!(g, b); g)
-    w.lon, w.lat, w.depth = grow(w.lon), grow(w.lat), grow(w.depth)
-    w.tracers = [grow(b) for b in w.tracers]
-    bytes = (3 + length(w.tracers)) * sizeof(T) * w.nobs * newcap
-    if bytes > WINDOW_WARNING_BYTES && 2newcap > length(w.release_time) && !w.warned
+    grow(b, v) = (g = fill(v, size(b, 1), newcap); copyto!(g, b); g)
+    w.lon, w.lat, w.depth = grow(w.lon, T(NaN)), grow(w.lat, T(NaN)), grow(w.depth, T(NaN))
+    w.tracers = [grow(b, T(NaN)) for b in w.tracers]
+    w.block, w.complete = grow(w.block, -1), grow(w.complete, false)
+    bytes = sum(sizeof, buffers(w))
+    if bytes > WINDOW_WARNING_BYTES && !w.warned
         w.warned = true
-        @warn "$(w.path): $(round(bytes / 2^30; digits = 1)) GiB of trajectories buffered in memory " *
+        @warn "$(w.path): $(round(bytes / 2^30; digits = 1)) GiB of trajectory blocks buffered in memory " *
               "(particles not ordered by release time, or no tracking duration: " *
               "set [advection] tracking_duration_s, or seed with release = \"uniform\")"
     end
@@ -153,16 +170,27 @@ end
 
 Store observation `k` (time `t` [s]) of the particles `indices`, and the
 tracer values `tracer_values[m][j]` of particle `indices[j]` (one vector per
-tracer).
+tracer). Observations of a particle are recorded in increasing order.
 """
 function record!(w::TrajectoryWriter{T}, p::Particles, t, indices, k, tracer_values = ()) where {T}
     length(tracer_values) == length(w.tracers) ||
         throw(ArgumentError("expected $(length(w.tracers)) tracer value vectors"))
     1 <= k <= w.nobs || throw(ArgumentError("observation $k not in 1:$(w.nobs) of $(w.path)"))
     isempty(indices) && return w
-    w.by_obs || ensure_column!(w, maximum(indices))
-    r = k - w.first_obs + 1
-    1 <= r <= size(w.lon, 1) || throw(ArgumentError("observation $k of $(w.path) is already written"))
+    if w.by_obs
+        r = k - w.first_obs + 1
+        1 <= r <= size(w.lon, 1) || throw(ArgumentError("observation $k of $(w.path) is already written"))
+    else
+        ensure_column!(w, maximum(indices))
+        minimum(indices) >= w.first_col ||
+            throw(ArgumentError("particle $(minimum(indices)) of $(w.path) is already written"))
+        B = w.block_obs
+        m = (k - 1) ÷ B
+        h = mod(m, 2) + 1
+        r = (h - 1) * B + (k - 1) % B + 1
+        last = (k - 1) % B == B - 1 || k == w.nobs
+        make_room!(w, indices, h, m)
+    end
     c0 = w.first_col - 1
     @inbounds for i in indices
         written = is_written(p, i, t)
@@ -176,30 +204,60 @@ function record!(w::TrajectoryWriter{T}, p::Particles, t, indices, k, tracer_val
             buffer[r, i - c0] = T(values[j])
         end
     end
-    # Blocks of observations: written when the last row is filled (all
-    # particles share the release time, so they are recorded together).
-    w.by_obs && r == size(w.lon, 1) && with_netcdf_lock(() -> write_rows!(w))
+    if w.by_obs
+        # Blocks of observations: written when the last row is filled (all
+        # particles share the release time, so they are recorded together).
+        r == size(w.lon, 1) && with_netcdf_lock(() -> write_rows!(w))
+    else
+        @inbounds for i in indices
+            c = i - c0
+            w.block[h, c] = m
+            if last && !w.complete[h, c]
+                w.complete[h, c] = true
+                w.npending += 1
+            end
+        end
+    end
+    return w
+end
+
+# Per particle: half h of the particles `indices` must be empty or hold
+# block m. Otherwise write the complete blocks (all particles), then any
+# earlier block still there (observations never recorded: fill values).
+function make_room!(w::TrajectoryWriter, indices, h, m)
+    c0 = w.first_col - 1
+    busy(i) = (b = w.block[h, i - c0]; b >= 0 && b != m)
+    any(busy, indices) || return w
+    with_netcdf_lock() do
+        write_blocks!(w, (hh, c) -> w.complete[hh, c])
+        if any(busy, indices)
+            mark = falses(buffer_columns(w))
+            for i in indices
+                mark[i - c0] = true
+            end
+            write_blocks!(w, (hh, c) -> hh == h && mark[c] && w.block[hh, c] != m)
+        end
+    end
     return w
 end
 
 """
     flush_done!(writer, last_done)
 
-Particles up to index `last_done` have all their observations: write them
-when enough of them are buffered (in blocks of complete trajectories).
+Particles up to index `last_done` have all their observations: write the
+complete blocks and move the buffer window when enough of them are done.
 """
 function flush_done!(w::TrajectoryWriter, last_done)
     w.by_obs && return w
-    m = last_done - w.first_col + 1
-    m >= max(w.min_flush, buffer_columns(w) ÷ 4) || return w
-    with_netcdf_lock(() -> write_columns!(w, m))
+    n = last_done - w.first_col + 1
+    n >= max(w.min_flush, buffer_columns(w) ÷ 4) || return w
+    with_netcdf_lock(() -> shift_columns!(w, n))
     return w
 end
 
-# Write buffer rows `rows` and columns `cols` (buffer indices) to the file.
-function write_block!(w::TrajectoryWriter, rows, cols)
+# Write buffer rows `rows` (observations `obs`) of buffer columns `cols`.
+function write_block!(w::TrajectoryWriter, rows, obs, cols)
     (isempty(rows) || isempty(cols)) && return w
-    obs = (w.first_obs - 1) .+ rows
     traj = (w.first_col - 1) .+ cols
     lon = view(w.lon, rows, cols)
     time = [isnan(lon[a, b]) ? NaN : w.release_time[traj[b]] + (obs[a] - 1) * w.obs_interval
@@ -214,29 +272,68 @@ function write_block!(w::TrajectoryWriter, rows, cols)
     return w
 end
 
-# Blocks of observations: write the filled rows and start the next block.
+# By observations: write the filled rows and start the next block.
 function write_rows!(w::TrajectoryWriter{T}) where {T}
     nr = min(size(w.lon, 1), w.nobs - w.first_obs + 1)
     nr <= 0 && return w
-    write_block!(w, 1:nr, 1:size(w.lon, 2))
-    for b in (w.lon, w.lat, w.depth, w.tracers...)
+    write_block!(w, 1:nr, (w.first_obs - 1) .+ (1:nr), 1:size(w.lon, 2))
+    for b in buffers(w)
         fill!(b, T(NaN))
     end
     w.first_obs += nr
     return w
 end
 
-# Whole trajectories: write particles first_col:first_col+m-1 and shift the buffer.
-function write_columns!(w::TrajectoryWriter{T}, m) where {T}
-    m <= 0 && return w
+# Per particle: write the blocks of the halves (h, c) with select(h, c), as
+# hyperslabs of consecutive particles holding the same block, and empty them.
+function write_blocks!(w::TrajectoryWriter{T}, select) where {T}
+    B, cap = w.block_obs, buffer_columns(w)
+    for h in 1:2
+        c = 1
+        while c <= cap
+            m = w.block[h, c]
+            if m < 0 || !select(h, c)
+                c += 1
+                continue
+            end
+            c1 = c
+            while c1 < cap && w.block[h, c1 + 1] == m && select(h, c1 + 1)
+                c1 += 1
+            end
+            obs = (m * B + 1):min(m * B + B, w.nobs)
+            rows = (h - 1) * B .+ (1:length(obs))
+            write_block!(w, rows, obs, c:c1)
+            for b in buffers(w)
+                fill!(view(b, rows, c:c1), T(NaN))
+            end
+            for cc in c:c1
+                w.npending -= w.complete[h, cc]
+                w.block[h, cc] = -1
+                w.complete[h, cc] = false
+            end
+            c = c1 + 1
+        end
+    end
+    return w
+end
+
+# Per particle: write all blocks of particles first_col:first_col+n-1 (and
+# the other complete blocks), then move the window past them.
+function shift_columns!(w::TrajectoryWriter{T}, n) where {T}
+    n <= 0 && return w
     cap = buffer_columns(w)
-    nb = min(m, cap)                       # columns beyond the buffer were never recorded (fill values)
-    write_block!(w, 1:w.nobs, 1:nb)
-    for b in (w.lon, w.lat, w.depth, w.tracers...)
-        nb < cap && copyto!(b, 1, b, nb * w.nobs + 1, (cap - nb) * w.nobs)
+    nb = min(n, cap)                       # columns beyond the buffer were never recorded (fill values)
+    write_blocks!(w, (h, c) -> c <= nb || w.complete[h, c])
+    for b in (buffers(w)..., w.block, w.complete)
+        R = size(b, 1)
+        nb < cap && copyto!(b, 1, b, nb * R + 1, (cap - nb) * R)
+    end
+    for b in buffers(w)
         fill!(view(b, :, (cap - nb + 1):cap), T(NaN))
     end
-    w.first_col += m
+    fill!(view(w.block, :, (cap - nb + 1):cap), -1)
+    fill!(view(w.complete, :, (cap - nb + 1):cap), false)
+    w.first_col += n
     return w
 end
 
@@ -250,7 +347,7 @@ close_trajectory_file!(w::TrajectoryWriter, p::Particles) =
 
 function write_final!(w::TrajectoryWriter, p::Particles)
     try
-        w.by_obs ? write_rows!(w) : write_columns!(w, length(w.release_time) - w.first_col + 1)
+        w.by_obs ? write_rows!(w) : write_blocks!(w, (h, c) -> true)
         ds = w.ds
         codes = sort!(collect(keys(STATUS_NAMES)))
         defVar(ds, "status", p.status, ("trajectory",);
