@@ -412,7 +412,9 @@ function advect_units(params, units, nparts, device, verbose)
                     throw(ArgumentError("label $label: release times in \"$(seed.time_units)\", " *
                                         "velocity times in seconds since \"$origin\""))
                 range = part_range(length(seed.id), part, nparts)
+                # CROCO: depth from z = 0, negative above it (free surface above mean sea level).
                 particles = Particles(seed.lon[range], seed.lat[range], seed.depth[range];
+                                      min_depth = grid isa CrocoGrid ? -Inf : 0.0,
                                       release_time = seed.release_time[range], id = seed.id[range])
                 path = output_path(params, label, member, part, nparts)
                 meta = merge(attributes, Dict{String, Any}("label" => label, "member" => member,

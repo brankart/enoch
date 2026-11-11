@@ -38,13 +38,15 @@ struct Particles
 end
 
 """
-    Particles(lon, lat, depth; release_time = 0.0, id = 1:length(lon))
+    Particles(lon, lat, depth; release_time = 0.0, id = 1:length(lon), min_depth = 0.0)
 
-Particle set with positions `lon`, `lat` [deg] and `depth` [m]. All particles
+Particle set with positions `lon`, `lat` [deg] and `depth` [m], depth ≥
+`min_depth` (0: at or below mean sea level; on CROCO grids, where depth is
+measured from z = 0 and the free surface can be above it, `-Inf`). All particles
 start as `NOT_RELEASED`; they become `ACTIVE` when the simulation clock reaches
 their `release_time` [s] (scalar or vector).
 """
-function Particles(lon, lat, depth; release_time = 0.0, id = 1:length(lon))
+function Particles(lon, lat, depth; release_time = 0.0, id = 1:length(lon), min_depth = 0.0)
     n = length(lon)
     length(lat) == n && length(depth) == n && length(id) == n ||
         throw(DimensionMismatch("lon, lat, depth and id must have the same length"))
@@ -52,7 +54,9 @@ function Particles(lon, lat, depth; release_time = 0.0, id = 1:length(lon))
     length(release) == n || throw(DimensionMismatch("release_time must have length $n"))
     all(isfinite, lon) && all(isfinite, lat) && all(isfinite, depth) && all(isfinite, release) ||
         throw(ArgumentError("particle positions and release times must be finite"))
-    all(d -> d >= 0, depth) || throw(ArgumentError("depths must be ≥ 0 (positive downward)"))
+    all(d -> d >= min_depth, depth) ||
+        throw(ArgumentError(min_depth == 0 ? "depths must be ≥ 0 (positive downward)" :
+                            "depths must be ≥ $min_depth (positive downward)"))
     return Particles(collect(Int, id), collect(Float64, lon), collect(Float64, lat),
                      collect(Float64, depth), fill(NaN, n), fill(NaN, n), fill(NaN, n), release,
                      fill(NOT_RELEASED, n), fill(NaN, n))

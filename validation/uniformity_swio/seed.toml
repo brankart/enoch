@@ -1,0 +1,24 @@
+# Uniform seeding over the whole water column of a circular area (SWIO),
+# relative to the free surface of member 1 at the release time.
+# Run from validation/uniformity_swio with the link `data` to the SWIO files
+# (as in examples/croco_swio). Label and centre: see run.sh.
+
+[seeding]
+method = "uniform"
+label = "mascarene"
+output_file = "output/particles_{label}.nc"
+time_origin = "2017-01-01 00:00:00"
+grid_file = "data/croco_grid_swio2.nc"
+grid_type = "croco"
+vertical_file = "data/001swio_test_avg.nc"   # s-coordinates, and ζ for depth_reference
+rng_seed = 1
+
+[uniform]
+center_lon_deg = [56.5]                       # Réunion and Mauritius in the core (150 km)
+center_lat_deg = [-20.8]
+radius_km = [400.0]                           # core of 150 km: margin 250 km for 5 days
+depth_min_m = 0.0
+depth_max_m = 10000.0                         # whole water column
+depth_reference = "free_surface"
+particles_per_center = 6000000
+release_times_s = [31536150.0]                # first record (2018-01-01 00:02:30)

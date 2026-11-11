@@ -10,6 +10,7 @@ which must be the time origin of the velocity files.
 | Method | Section | Description |
 |---|---|---|
 | `gaussian` | `[gaussian]` | isotropic Gaussian clouds around centres, truncated by the ocean mask |
+| `uniform` | `[uniform]` | uniform per unit volume of water in circular areas between two depths |
 | `points` | `[points]` | explicit lists `lon_deg`, `lat_deg`, `depth_m`, `release_time_s` |
 | `csv` | `[csv]` | text file, columns lon, lat, depth, release_time (commas or blanks; `#` comments and one header line allowed) |
 
@@ -70,6 +71,39 @@ particle on average for a centre (centre essentially on land) is an error.
 
 Explicit positions (`points`, `csv`) are not resampled: a particle on land
 is lost at its release (status and position recorded).
+
+### Uniform over a volume (`uniform`)
+
+- **Region:** for each centre c, a circular area of radius r (`radius_km`;
+  one value or one per centre) between `depth_min_m` and `depth_max_m`.
+  Use a large `depth_max_m` (default 10 000 m) for the whole water column.
+- **Horizontal draw:** uniform in area on the sphere. The angular distance
+  θ to the centre has cos θ uniform in [cos(r/R), 1], with R the radius of
+  the grid's sphere. The direction is uniform.
+- **Vertical draw:** the depth is uniform in the depth range.
+- **Water only:** draws outside the water are rejected, as for the Gaussian
+  clouds (land cell, below the bottom, outermost row). The particles are
+  therefore uniform per unit volume of water in the region: the number in
+  each model cell is proportional to its water volume there (density
+  weighted by cell volumes).
+- **`depth_reference`:**
+  - `"mean_sea_level"` (default): depths are counted below z = 0, as for
+    all seedings.
+  - `"free_surface"` (CROCO only): depths are counted below the free
+    surface ζ at the release time. ζ is read from `[seeding] vertical_file`
+    (variables `zeta_var`, `time_var`), bilinear on ocean ρ points and
+    linear in time, as in the advection. The seeding is then uniform over
+    the actual water column [ζ, −h].
+    - **Stored depth:** d − ζ, from z = 0. It is negative where the
+      particle is above z = 0; CROCO grids accept such depths, and the
+      advection measures depth from z = 0 on them.
+    - **Why it matters:** with `"mean_sea_level"`, the water between z = 0
+      and ζ > 0 receives no particle. On SWIO, ζ ≈ 0.4 m while the top
+      s-layer is 1–2 m thick, so the top cells would start 20–40 % short.
+- **Release times:** as for the Gaussian clouds. `release = "uniform"`
+  draws the times uniformly in windows. With `"free_surface"`, ζ is taken
+  at each particle's own release time.
+- **Source:** `source` is the index of the centre.
 
 ### Reproducibility
 

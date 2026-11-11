@@ -133,6 +133,28 @@ velocity is not exactly non-divergent and its normal component at a coast is
 not exactly 0. Another scheme can be added as a new `interpolation_scheme`
 (see `src/Interpolation/linear.jl`).
 
+### Measured: uniformity and coastal losses (SWIO, `validation/uniformity_swio`)
+
+Particles seeded uniformly per unit volume of water (seeding `uniform`
+relative to the free surface) were advected for 5 days with member 1
+(RK4, dt = 1800 s).
+
+- **Away from the coast:** the density of large groups of cells stays within
+  0.3 %. At cell scale, the density deviation grows to about 4 % rms in
+  5 days (index of dispersion 1.00 → 1.10). The bottom layer gains
+  +1.5 %.
+- **Surface and bottom:** no particle crosses them (ω = 0 at κ = 0 and N).
+- **Coast, without diffusion:** 8.7 % of the particles starting in a cell
+  next to the coast are lost within 5 days, against a few per million for
+  those starting 5 cells away or more. The CROCO flow has no flux through
+  land faces, so these losses are numerical. The interpolated normal
+  velocity is not zero along whole land faces.
+- **Coast, with diffusion** (Kh = 10, Kv = 10⁻³ m²/s): coastal losses reach
+  18–22 %, because particles are lost on contact with the coast.
+
+These results motivate a flux-preserving scheme and a reflecting coast; see
+the validation README for the tables.
+
 ## Tracer interpolation: scheme `masked_linear` (`src/Interpolation/masked.jl`)
 
 Tracers (T points, T levels) are sampled at the particle positions at every

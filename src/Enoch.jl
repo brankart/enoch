@@ -70,7 +70,9 @@ include("IO/trajectory_writer.jl")
 include("IO/netcdf_records.jl")
 include("IO/grid_reader.jl")
 
+include("Seeding/release_times.jl")
 include("Seeding/gaussian.jl")
+include("Seeding/uniform.jl")
 include("Seeding/points.jl")
 include("Seeding/seeding.jl")
 
@@ -81,6 +83,7 @@ include("TestCases/vortex_check.jl")
 
 include("Connectivity/cells.jl")
 include("Connectivity/counts.jl")
+include("Diagnostics/uniformity.jl")
 
 include("Run/advect_run.jl")
 include("Run/connectivity_run.jl")

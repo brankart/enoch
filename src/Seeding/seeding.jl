@@ -7,7 +7,7 @@
 # To add a method: write it in a new file of src/Seeding, add its name to
 # SEEDING_METHODS, and its parameter section (if any) to SEED_SCHEMA.
 
-const SEEDING_METHODS = ("gaussian", "points", "csv")
+const SEEDING_METHODS = ("gaussian", "uniform", "points", "csv")
 
 seed_particles(name::AbstractString, params, rng; grid = nothing) =
     seed_particles(Val(Symbol(name)), params, rng; grid)
@@ -30,12 +30,14 @@ const SEED_SCHEMA = ParameterSchema(
             ParameterSpec("grid_type", String, "regular_lonlat"; allowed = GRID_TYPES,
                           description = "type of model grid"),
             ParameterSpec("vertical_file", String, "";
-                          description = "croco only: file with the s-coordinate parameters (e.g. an output file)"),
+                          description = "croco only: file with the s-coordinate parameters (e.g. an output file); " *
+                                        "uniform with depth_reference = \"free_surface\": also its zeta records"),
             ParameterSpec("rng_seed", Int, 1; bounds = (0, typemax(Int)),
                           description = "seed of the random number generator (Xoshiro)"),
             ParameterSpec("overwrite", Bool, false; description = "overwrite an existing file"),
         ],
         "gaussian" => GAUSSIAN_SPECS,
+        "uniform" => UNIFORM_SPECS,
         "points" => POINTS_SPECS,
         "csv" => CSV_SPECS,
     ];
@@ -59,7 +61,11 @@ function run_seeding(params; verbose = true)
     grid = isempty(s["grid_file"]) ? nothing :
            read_grid(s["grid_file"]; grid_type = s["grid_type"], vertical_file = s["vertical_file"])
     particles = seed_particles(s["method"], params, rng; grid)
-    all(d -> d >= 0, particles.depth) || throw(ArgumentError("seeded depths must be ≥ 0"))
+    # Depths are positive downward from z = 0 (mean sea level). On CROCO grids
+    # the free surface can be above z = 0: depth < 0 is then in the water
+    # (seeding relative to the free surface, method "uniform").
+    grid isa CrocoGrid || all(d -> d >= 0, particles.depth) ||
+        throw(ArgumentError("seeded depths must be ≥ 0"))
     path = replace(s["output_file"], "{label}" => s["label"])
     attributes = Dict{String, Any}("label" => s["label"], "seeding_method" => s["method"],
                                    "source" => "Enoch.jl v$(ENOCH_VERSION), enoch seed")

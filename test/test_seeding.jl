@@ -98,6 +98,54 @@ using Statistics: mean, std, var, cor
         @test_throws ParameterError gauss(release = "random")
     end
 
+    @testset "uniform over a volume" begin
+        unif(; kw...) = validate_parameters(Dict("seeding" => Dict("method" => "uniform"),
+                                                 "uniform" => Dict{String, Any}(string(k) => v for (k, v) in kw)),
+                                            "seed")
+        R = ocean.earth_radius_m
+        n, r = 40000, 200.0
+        p = unif(center_lon_deg = [10.0], center_lat_deg = [60.0], radius_km = [r], depth_min_m = 20.0,
+                 depth_max_m = 80.0, particles_per_center = n)
+        s = seed_particles("uniform", p, Xoshiro(2); grid = ocean)
+        d = [great_circle_distance(R, 10.0, 60.0, λ, φ) / 1e3 for (λ, φ) in zip(s.lon, s.lat)]
+        @test maximum(d) <= r && length(d) == n
+        # Uniform in area: fraction within r/2 = area ratio of the caps (≈ 1/4).
+        a = 1e3 * r / R
+        frac = (1 - cos(a / 2)) / (1 - cos(a))
+        @test abs(count(<=(r / 2), d) / n - frac) < 4 * sqrt(frac * (1 - frac) / n)
+        # Isotropic: mean east and north offsets ≈ 0.
+        tangent = [sphere_to_tangent(10.0, 60.0, λ, φ) for (λ, φ) in zip(s.lon, s.lat)]
+        @test abs(mean(first.(tangent))) < 4 * a / 2 / sqrt(n) && abs(mean(last.(tangent))) < 4 * a / 2 / sqrt(n)
+        # Uniform in depth over [20, 80] m.
+        @test all(20 .<= s.depth .<= 80) && abs(mean(s.depth) - 50) < 4 * 60 / sqrt(12n)
+        @test var(s.depth) ≈ 60^2 / 12 rtol = 0.05
+        @test all(s.source .== 1) && all(==(0.0), s.release_time)
+        # Water volume: deeper columns get proportionally more particles. Second
+        # level (50–100 m) is land in the eastern half: those columns hold half the water.
+        shallow = deepcopy(ocean); shallow.tmask[41:end, :, 2] .= 0
+        q = unif(center_lon_deg = [9.75], center_lat_deg = [60.0], radius_km = [150.0], depth_min_m = 0.0,
+                 depth_max_m = 1e4, particles_per_center = n)
+        t = seed_particles("uniform", q, Xoshiro(4); grid = shallow)
+        east = [Enoch.tcell_index(shallow, λ, φ, 0.0)[1] >= 41 for (λ, φ) in zip(t.lon, t.lat)]
+        @test all(t.depth[east] .< 50) && maximum(t.depth[.!east]) > 90
+        # Equal areas east and west of 9.75° (edge of cell 41): ratio of particles = ratio of water volumes = 1/2.
+        aeast = count(east) / count(.!east)
+        @test abs(aeast - 0.5) < 0.03
+        # Several centres and release windows; sorted by release time.
+        w = unif(center_lon_deg = [0.0, 5.0], center_lat_deg = [40.0, 41.0], radius_km = [50.0, 20.0],
+                 particles_per_center = 100, release = "uniform", release_step_s = 1800.0,
+                 release_times_s = [0.0, 86400.0])
+        u = seed_particles("uniform", w, Xoshiro(1); grid = ocean)
+        @test length(u.lon) == 200 && issorted(u.release_time) && count(==(2), u.source) == 100
+        @test maximum(great_circle_distance(R, 5.0, 41.0, λ, φ) for (λ, φ, c) in zip(u.lon, u.lat, u.source) if c == 2) <= 20e3
+        @test seed_particles("uniform", w, Xoshiro(1); grid = ocean) == u
+        # Errors.
+        @test_throws ArgumentError seed_particles("uniform", unif(radius_km = [1.0, 2.0]), Xoshiro(1); grid = ocean)
+        @test_throws ArgumentError seed_particles("uniform", unif(depth_min_m = 10.0, depth_max_m = 5.0), Xoshiro(1); grid = ocean)
+        @test_throws ArgumentError seed_particles("uniform", unif(depth_reference = "free_surface"), Xoshiro(1); grid = ocean)
+        @test_throws ArgumentError seed_particles("uniform", p, Xoshiro(1))                     # no grid
+    end
+
     @testset "gaussian truncated by the mask" begin
         # Coast along the meridian 10.25°E: T cells with λ ≥ 10.5° are land.
         coast = RegularLonLatCGrid(; lon_min_deg = -10.0, lon_max_deg = 30.0, lat_min_deg = 30.0,

@@ -130,12 +130,19 @@ covers_time(vel::CrocoVelocity, t) = all(w -> covers_time(w, t), (vel.u, vel.v, 
 end
 
 """Free surface ζ [m] at (ξ, η, t), from ocean ρ points only (0 if none)."""
-@inline function free_surface(vel::CrocoVelocity, ξ, η, t)
-    g = vel.grid
+@inline free_surface(vel::CrocoVelocity, ξ, η, t) = free_surface(vel.grid, vel.zeta, ξ, η, t)
+
+"""
+    free_surface(grid, zeta_window, ξ, η, t)
+
+Same, from a time window of the ζ records (bilinear on ocean ρ points,
+linear in time).
+"""
+@inline function free_surface(g::CrocoGrid, zeta, ξ, η, t)
     i0, fx, j0, fy = horizontal_index(g, (0.0, 0.0), ξ, η)
-    s0, s1, a = time_weights(vel.zeta, t)
-    z0 = masked_trilinear(vel.zeta.data, s0, g.tmask, i0, fx, j0, fy, 1, 0.0)
-    z = a == 0 ? z0 : (1 - a) * z0 + a * masked_trilinear(vel.zeta.data, s1, g.tmask, i0, fx, j0, fy, 1, 0.0)
+    s0, s1, a = time_weights(zeta, t)
+    z0 = masked_trilinear(zeta.data, s0, g.tmask, i0, fx, j0, fy, 1, 0.0)
+    z = a == 0 ? z0 : (1 - a) * z0 + a * masked_trilinear(zeta.data, s1, g.tmask, i0, fx, j0, fy, 1, 0.0)
     return isfinite(z) ? z : 0.0
 end
 

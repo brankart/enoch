@@ -4,7 +4,11 @@ using Enoch: CrocoGrid, CrocoVelocity, RotatedFrame, rotated_lonlat_cgrid, Regul
              Particles, advect!, AxisymmetricVortex, GaussianVortex, vortex_field,
              analytic_position, rotation_period, great_circle_distance, classify_position,
              read_grid, validate_parameters, run_seeding, run_advection, read_particle_file,
-             NetCDFRecords, BoundaryConditions, locate, ACTIVE, LOST_BOTTOM, LOST_COAST
+             NetCDFRecords, BoundaryConditions, locate, ACTIVE, LOST_BOTTOM, LOST_COAST,
+             FieldWindow, ensure_window!, cell_volumes, particle_cell, coast_distance, uniformity_stats,
+             density_ratio, dispersion
+
+h_max(g) = maximum(g.h)
 
 # Independent restatement of the CROCO Vtransform = 2 formula for the tests.
 z_croco(s, C, h, ζ, hc) = ζ + (ζ + h) * (hc * s + h * C) / (hc + h)
@@ -221,5 +225,96 @@ zeros_src(g, nx, ny, nz, times) = ConstantRecords(zeros(nx, ny, nz), times)
                 end
             end
         end
+    end
+    @testset "uniform seeding relative to the free surface; uniformity diagnostic" begin
+        mktempdir() do dir
+            cd(dir) do
+                g, c, _ = croco_test_grid(0.5)
+                nx, ny, N = g.nx, g.ny, N_TEST
+                NCDataset("grid.nc", "c") do ds
+                    defDim(ds, "xi_rho", nx); defDim(ds, "eta_rho", ny)
+                    for (name, a) in (("lon_rho", c.lon.t), ("lat_rho", c.lat.t), ("pm", 1 ./ c.e1.t),
+                                      ("pn", 1 ./ c.e2.t), ("mask_rho", Float64.(c.tmask[:, :, 1])), ("h", g.h))
+                        defVar(ds, name, a, ("xi_rho", "eta_rho"))
+                    end
+                end
+                # ζ > 0, varying in space and time (1.5 m to 3.5 m: top layers are 2.5–10 m thick).
+                times = [0.0, 86400.0]
+                zeta = cat((2.5 .+ s .* [sin(0.4i + 0.3j) for i in 1:nx, j in 1:ny] for s in (1.0, -1.0))...; dims = 3)
+                NCDataset("avg.nc", "c") do ds
+                    for (d, n) in (("xi_rho", nx), ("eta_rho", ny), ("s_rho", N), ("s_w", N + 1), ("time", 2))
+                        defDim(ds, d, n)
+                    end
+                    defVar(ds, "s_rho", S_R, ("s_rho",)); defVar(ds, "Cs_rho", CS_R, ("s_rho",))
+                    defVar(ds, "s_w", S_W, ("s_w",)); defVar(ds, "Cs_w", CS_W, ("s_w",))
+                    ds.attrib["Vtransform"] = 2
+                    defVar(ds, "hc", 50.0, ())
+                    defVar(ds, "time", times, ("time",); attrib = ["units" => "seconds since 2017-01-01 00:00:00"])
+                    defVar(ds, "zeta", zeta, ("xi_rho", "eta_rho", "time"))
+                end
+                h = read_grid("grid.nc"; grid_type = "croco", vertical_file = "avg.nc")
+                trelease = 21600.0                                        # between the records: ζ interpolated
+                seed(reference, n) = Dict(
+                    "seeding" => Dict("method" => "uniform", "label" => reference, "grid_file" => "grid.nc",
+                                      "grid_type" => "croco", "vertical_file" => "avg.nc", "rng_seed" => 3,
+                                      "time_origin" => "2017-01-01 00:00:00"),
+                    "uniform" => Dict("center_lon_deg" => [0.0], "center_lat_deg" => [45.0], "radius_km" => [1000.0],
+                                      "particles_per_center" => n, "depth_reference" => reference,
+                                      "release_times_s" => [trelease]))
+                run_seeding(validate_parameters(seed("free_surface", 200_000), "seed"); verbose = false)
+                s = read_particle_file("particles_free_surface.nc")
+                @test length(s.lon) == 200_000 && all(==(trelease), s.release_time)
+                # Uniformity per unit water volume, measured with the diagnostic functions.
+                zw = FieldWindow(NetCDFRecords(["avg.nc"], "zeta"; time_var = "time"); nslots = 2)
+                ensure_window!(zw, trelease, trelease)
+                ζt = 0.75 .* zeta[:, :, 1] .+ 0.25 .* zeta[:, :, 2]
+                V = cell_volumes(h, ζt)
+                e1, e2 = h.horizontal.e1.t, h.horizontal.e2.t
+                @test sum(V[5, 6, :]) ≈ e1[5, 6] * e2[5, 6] * (h.h[5, 6] + ζt[5, 6])      # column = h + ζ
+                function counts(s)
+                    n = zeros(Int, nx, ny, N)
+                    for p in eachindex(s.lon)
+                        i, j, k, κ = particle_cell(h, zw, s.lon[p], s.lat[p], s.depth[p], trelease)
+                        i > 0 && (n[i, j, k] += 1)
+                    end
+                    return n
+                end
+                n = counts(s)
+                @test sum(n) == 200_000 && all(d -> d < h_max(h), s.depth)
+                interior = [2 <= i <= nx - 1 && 2 <= j <= ny - 1 for i in 1:nx, j in 1:ny]
+                classes = [interior[i, j] ? (k == N ? 3 : k == 1 ? 1 : 2) : 0 for i in 1:nx, j in 1:ny, k in 1:N]
+                rho0 = sum(n[interior, :]) / sum(V[interior, :])
+                st = uniformity_stats(n, V, rho0, classes, 3)
+                for c in 1:3
+                    r, e = density_ratio(st[c])
+                    @test abs(r - 1) < 4e + 1e-12                   # bottom, interior, top layers
+                end
+                all3 = Enoch.UniformityStats(sum(x.n for x in st), sum(x.expected for x in st),
+                                             sum(x.sq for x in st), sum(x.lambda_disp for x in st), 0)
+                @test 0.85 < dispersion(all3) < 1.15                # Poisson
+                # Relative to mean sea level: the water above z = 0 gets no particle (top layer depleted).
+                run_seeding(validate_parameters(seed("mean_sea_level", 200_000), "seed"); verbose = false)
+                m = counts(read_particle_file("particles_mean_sea_level.nc"))
+                rm0 = sum(m[interior, :]) / sum(V[interior, :])
+                rtop, etop = density_ratio(uniformity_stats(m, V, rm0, classes, 3)[3])
+                @test rtop < 1 - 5etop
+                # Errors: free_surface without CROCO grid, or release outside the ζ records.
+                bad = seed("free_surface", 10); bad["uniform"]["release_times_s"] = [3 * 86400.0]
+                @test_throws ArgumentError run_seeding(validate_parameters(bad, "seed"); verbose = false)
+            end
+        end
+    end
+
+    @testset "uniformity helpers" begin
+        mask = ones(Int, 6, 5); mask[1, :] .= 0; mask[4, 3] = 0
+        d = coast_distance(mask)
+        @test d[1, 2] == 0 && d[2, 2] == 1 && d[3, 3] == 1 && d[6, 1] == 2 && d[6, 5] == 2 && d[5, 3] == 1
+        @test coast_distance(ones(Int, 3, 3)) == fill(typemax(Int), 3, 3)
+        counts = reshape([10, 0, 20, 5], 2, 2, 1)
+        vols = reshape([1.0, 1.0, 2.0, 0.0], 2, 2, 1)
+        st = uniformity_stats(counts, vols, 10.0, reshape([1, 1, 2, 1], 2, 2, 1), 2)
+        @test density_ratio(st[1])[1] == 10 / 20 && st[1].cells == 2      # zero volume skipped
+        @test density_ratio(st[2]) == (1.0, sqrt(20) / 20) && dispersion(st[2]) == 0.0
+        @test dispersion(st[1]) == (0 + 100) / 20
     end
 end
