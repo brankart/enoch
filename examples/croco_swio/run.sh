@@ -21,4 +21,5 @@ xr.Dataset({'glamt': (('t','y','x'), g.lon_rho.values[None]), 'gphit': (('t','y'
     $PY -m enoch_viz.trajectories work/output/traj_sites_m001.nc work/output/traj_sites_m002.nc \
         --grid $MASK --max-particles 600 --color temp -o work/map_temp.png
     $PY -m enoch_viz.particles work/output --grid data/croco_grid_swio2.nc -o work/particles.gif
+    $PY -m enoch_viz.connectivity work/connectivity --animate delay -o work/connectivity.gif
 fi

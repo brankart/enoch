@@ -84,6 +84,81 @@ is k output intervals after its own release (`time(trajectory, obs)`).
 Dates in the titles are the offsets from the time origin of the files (calendar
 ignored, as in EnOCH). Longitudes are not wrapped across the date line.
 
+## Connectivity maps (animation)
+
+```sh
+# Over release time, at a fixed delay: reached within 60 days, sources of 30 days
+python -m enoch_viz.connectivity work/connectivity --delay 60 --window 30 -o release.gif
+# Over delay, for a fixed source window (30 days centred on 1 Feb 2018), 3 x 3 blocks
+python -m enoch_viz.connectivity work/connectivity --animate delay --release-time 2018-02-01 \
+    --window 30 --block 3 -o delay.gif
+# One frame, one member, occupancy at age 30 days
+python -m enoch_viz.connectivity work/connectivity --members 2 --quantity occupancy --delay 30 \
+    --frame 0 -o occupancy.png
+```
+
+Maps of the count files of `enoch connectivity`, as a **fraction of the
+particles released** by the source window, on a **logarithmic** colour scale.
+For one member, with release bins b of weights w_b:
+
+    C(d) = Σ_b w_b N(d, b) / Σ_b w_b R(b)
+
+- **R(b):** particles released in bin b.
+- **N(d, b):** depends on `--quantity`.
+  - `first_arrival` (default): particles whose first arrival in destination
+    d has a delay ≤ D, so C is the fraction reaching d within D.
+  - `occupancy`: particles present in d at age D.
+- **Two animations:**
+  - `--animate release` (default): one frame per release bin, the source
+    window centred on it, at a fixed delay D;
+  - `--animate delay`: one frame per delay bin, for a fixed source window.
+- **Source window** (`--window`): a moving window centred on the frame's
+  source time, so the animation keeps the release bin as its time step.
+  - The width must be a multiple of the release bin width Δ.
+  - n = window/Δ bins. For odd n, the n centred bins. For even n, n + 1 bins
+    with weight ½ for the two outer ones, i.e. exactly `window` days,
+    centred.
+- **Complete data only:** a release bin is used for delay D only if all its
+  particles were followed for D:
+  (release_end − advection time step) + D ≤ end of the run.
+  - Release animation: frames whose window is not complete are skipped.
+  - Delay animation: the window must be complete for the largest delay
+    drawn.
+- **Ensemble** (`--stat`, over the members drawn):
+  - mean (default), median, min, max or std of the member fractions;
+  - or `pooled`: Σ numerators / Σ denominators.
+- **Zeros:** destinations never reached are left uncoloured.
+- **Land and coastline:**
+  - land (destinations without ocean cell) is shaded light grey, and the
+    model coastline drawn in black;
+  - they come from the model cells of the file (`ocean_cells_b1`; corners
+    midway between the cell centres), or from `--grid`.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `paths` | `.` | connectivity files, or directories holding them (member and label from the attributes) |
+| `--animate` | `release` | `release`: frames over release time at a fixed delay; `delay`: frames over delay for a fixed source |
+| `--delay` | largest delay of the file | release animation: delay D [days] (end of a delay bin) |
+| `--release-time` | all release bins with complete data | delay animation: centre of the source window (`YYYY-MM-DD`) |
+| `--window` | one release bin | source window [days], centred, multiple of the release bin width |
+| `--period FIRST LAST` | all with complete data | release animation: first and last source times drawn (`YYYY-MM-DD`) |
+| `--delays D0 D1` | all | delay animation: first and last delays drawn [days] |
+| `--block` | smallest of the file | destination block size (spatial aggregation present in the file) |
+| `--quantity` | `first_arrival` | `first_arrival` (reached within D) or `occupancy` (present at age D) |
+| `--members` | all found | members used |
+| `--stat` | `mean` | ensemble statistic: `mean`, `median`, `min`, `max`, `std`, `pooled` |
+| `--label` | the label of the files (first alphabetically if several) | label of the particles |
+| `--region LON0 LON1 LAT0 LAT1` | extent of the destinations reached + 5 % | map region [°] |
+| `--grid` | model cells of the file | NEMO `mesh_mask` or CROCO grid file (land, coastline) |
+| `--vmin`, `--vmax` | smallest positive and largest value over the frames | colour range (log scale) |
+| `--fps`, `--frame`, `--dpi` | 6, -1 (last), 110 | animation speed, frame of a `.png`, resolution |
+| `-o` | `connectivity.gif` | `.gif`, `.mp4` (needs ffmpeg) or `.png` |
+
+Measured on the SWIO Tromelin files (3 members, 219 release bins and 36
+delay bins of 5 days, read from the external drive):
+- 200-frame release animation at model-cell resolution: 77 s (11 MB GIF);
+- 36-frame delay animation with 3 × 3 blocks: 10 s.
+
 ## Tests
 
 ```sh

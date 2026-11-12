@@ -13,6 +13,12 @@ CATEGORICAL = ["#2a78d6", "#eb6834", "#1baf7a", "#eda100",
 SEQUENTIAL_BLUE = ["#86b6ef", "#6da7ec", "#5598e7", "#3987e5", "#2a78d6",
                    "#256abf", "#1c5cab", "#184f95", "#104281", "#0d366b"]
 SEQUENTIAL_CMAP = LinearSegmentedColormap.from_list("enoch_blue", SEQUENTIAL_BLUE)
+# Wider blue ramp for maps spanning several decades (log scale): the same
+# hue, from a light tint (#2a78d6 mixed with the surface) to a darker step, so
+# that lightness separates more levels. Lightest step distinct from SURFACE.
+SEQUENTIAL_BLUE_WIDE = ["#dbe8f8", "#b5d0f3", "#86b6ef", "#5598e7", "#2a78d6",
+                        "#1c5cab", "#104281", "#0a2a52"]
+SEQUENTIAL_WIDE_CMAP = LinearSegmentedColormap.from_list("enoch_blue_wide", SEQUENTIAL_BLUE_WIDE)
 
 SURFACE = "#fcfcfb"
 INK_PRIMARY = "#0b0b0b"
