@@ -208,7 +208,8 @@ the connectivity maps above (fraction of the released particles, log scale).
   - `delay`: C as a function of the delay for one source window. Delays that
     not all particles of the window reached are not drawn (the curve stops);
   - `both`: the `release` curve (solid), joined at 1–6 source times T
-    (marked by circles) by dashed curves: for dt from D down to 0, the
+    (circles on the ensemble curve, or on the members without it) by dashed
+    curves: for dt from D down to 0, the
     connectivity of the source window centred on T − dt at delay D − dt,
     drawn at T − dt. dt runs over the multiples of the release bin width
     with D − dt the end of a delay bin (delay 0 is not stored, so the

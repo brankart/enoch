@@ -41,7 +41,8 @@ Modes (abscissa):
   delay drawn, equal weights); delays beyond the complete data are not drawn;
 - ``both``: the ``release`` curve (solid), with a dashed curve joining it at
   each of a few source times T (``--release-time T1 T2 ...``, at most 6,
-  marked by circles): for dt from D down to 0, the connectivity of the
+  marked by circles on the ensemble curve, or on the members without it):
+  for dt from D down to 0, the connectivity of the
   source window centred on T − dt at delay D − dt, drawn at T − dt; dt runs
   over the multiples of the release bin width with D − dt the end of a delay
   bin (delay 0 itself is not stored). At dt = 0 it is the release curve at T.
@@ -69,6 +70,7 @@ from dataclasses import dataclass, field
 import matplotlib
 
 matplotlib.use("Agg")
+import matplotlib.dates as mdates
 import matplotlib.pyplot as plt
 import numpy as np
 import xarray as xr
@@ -476,16 +478,20 @@ def series_figure(ss, s, output, ylim=None, show_map=False, map_size=4.0, dpi=11
         if ss.mode in ("release", "both"):
             x = _datetime(s.release.x, ss.time_units)
             plot(x, s.release)
+            locator = mdates.AutoDateLocator()
+            ax.xaxis.set_major_locator(locator)
+            ax.xaxis.set_major_formatter(mdates.ConciseDateFormatter(locator))
             ax.set_xlabel("source time (centre of the source window)")
             sub = f"{win} · {word} {ss.delay_s / DAY:g} d"
             if ss.mode == "both":
                 for c in s.delays:
                     plot(_datetime(c.x, ss.time_units), c, linestyle="--")
-                    # source time marked on the release curves (when it is one of their points)
+                    # T marked on the release curves: on the ensemble curve if drawn, else on the members
                     k = np.flatnonzero(np.abs(s.release.x - c.t_source) < 1.0)
                     if k.size:
-                        ys = list(s.release.members[:, k[0]])
-                        ys += [s.release.stat[k[0]]] if s.release.stat is not None else []
+                        ys = [s.release.stat[k[0]]] if s.release.stat is not None \
+                            else list(s.release.members[:, k[0]])
+                        ys = list(floor_zeros(np.array(ys)))
                         ax.plot([_datetime(c.t_source, ss.time_units)] * len(ys), ys, "o", markersize=8,
                                 markerfacecolor=style.SURFACE, markeredgecolor=style.INK_PRIMARY, zorder=5)
                 sub += f" (solid); dashed, towards each marked time T: source T − dt {word} " \
@@ -513,11 +519,10 @@ def series_figure(ss, s, output, ylim=None, show_map=False, map_size=4.0, dpi=11
             ax.set_ylim(*lim)
         d = s.destination
         name = title or f"{s.location.name} · {ss.label} · blocks of {ss.block}×{ss.block} cells"
-        ax.set_title(f"{name}\n{sub}", loc="left", fontsize="medium")
+        where = "" if show_map else (f"\ndestination block {d.lon:.2f}°E {d.lat:.2f}°N, {d.distance_km:.1f} km "
+                                     f"from {s.location.lon:g}°E {s.location.lat:g}°N")
+        ax.set_title(f"{name}\n{sub}{where}", loc="left", fontsize="medium")
         if not show_map:
-            ax.text(1.0, -0.13, f"destination block {d.lon:.2f}°E {d.lat:.2f}°N, {d.distance_km:.1f} km "
-                    f"from {s.location.lon:g}°E {s.location.lat:g}°N", transform=ax.transAxes, ha="right",
-                    va="top", fontsize="small", color=style.INK_SECONDARY)
             fig.savefig(output, dpi=dpi)
             plt.close(fig)
             return
