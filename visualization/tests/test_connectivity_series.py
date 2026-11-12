@@ -10,8 +10,9 @@ import numpy as np
 from PIL import Image
 
 from enoch_viz.connectivity import compute_frames, read_bins, usable
-from enoch_viz.connectivity_series import (DEFAULTS, Location, choose_destination, compute_series, distance_km,
-                                           file_name, main, read_locations, series_figures)
+from enoch_viz.connectivity_series import (DEFAULTS, ZERO_FLOOR, Location, compute_series, default_ylim,
+                                           distance_km, file_name, floor_zeros, main, read_locations,
+                                           series_figures)
 from test_connectivity import BIN, DAY, NB, ND, START, counts, released, write_count_file
 
 LOCATIONS = """# name lon lat
@@ -138,41 +139,73 @@ class TestConnectivitySeries(unittest.TestCase):
             compute_series([self.d], self.loc, mode="delay", release_times=["2000-02-26"], window=10)
 
     def test_both(self):
+        # Dashed curve towards T: source window centred on T − dt at delay D − dt, drawn at T − dt.
+        # D = 20 days (delay index 3); T = 2000-01-18 is release bin 3, 2000-01-08 is bin 1.
+        w = np.array([0.5, 1, 0.5])
         ss = compute_series([self.d], self.loc, mode="both", delay=20, release_times=["2000-01-08", "2000-01-18"],
                             window=10)
         s = ss.series[0]
         self.assertEqual(len(s.delays), 2)
-        for c in s.delays:
+        c1, c3 = s.delays
+        # bin 3: dt = 0, 5, 10 days (dt = 15 needs bin −1 in the window)
+        np.testing.assert_allclose(c3.x, START + BIN * (np.array([1, 2, 3]) + 0.5))
+        np.testing.assert_allclose(c3.delay, BIN * np.array([2, 3, 4]))
+        for n, (b, a) in enumerate([(1, 1), (2, 2), (3, 3)]):
+            mem, mean = expected([1, 2, 3], "first_arrival", 1, a, np.arange(b - 1, b + 2), w, 2, 2)
+            np.testing.assert_allclose(c3.members[:, n], mem, rtol=1e-12)
+            self.assertAlmostEqual(c3.stat[n], mean, places=12)
+        self.assertEqual(c1.x.size, 1)                                       # bin 1: dt = 0 only
+        for c in (c1, c3):
+            # it joins the release curve at T (dt = 0)
             k = np.flatnonzero(np.abs(s.release.x - c.t_source) < 1)[0]
-            # at delay D the delay curve equals the release curve at its source time
-            a = np.flatnonzero(np.abs(c.x - 20 * DAY) < 1)[0]
-            np.testing.assert_allclose(c.members[:, a], s.release.members[:, k], rtol=1e-12)
+            np.testing.assert_allclose(c.members[:, -1], s.release.members[:, k], rtol=1e-12)
+            self.assertAlmostEqual(c.x[-1], c.t_source)
+        # one-bin window: down to delay 5 days (dt = 15 days, bin 0)
+        ss = compute_series([self.d], self.loc, mode="both", delay=20, release_times=["2000-01-18"], members=[2])
+        c = ss.series[0].delays[0]
+        np.testing.assert_allclose(c.delay, BIN * np.arange(1, 5))
+        for n in range(4):
+            mem, _ = expected([2], "first_arrival", 1, n, np.array([n]), np.ones(1), 2, 2)
+            self.assertAlmostEqual(c.members[0, n], mem[0], places=12)
         for bad in (dict(mode="both"), dict(mode="both", release_times=["2000-01-08"] * 7),
+                    dict(mode="both", release_times=["2000-02-20"], delay=20),       # not on the release curve
+                    dict(mode="both", release_times=["2000-01-18"], delays=(5, 10)),
                     dict(mode="delay", release_times=["2000-01-08", "2000-01-18"]),
                     dict(mode="release", release_times=["2000-01-08"]), dict(mode="x"), dict(stat="std")):
             with self.assertRaises(ValueError):
                 compute_series([self.d], self.loc, **bad)
 
+    def test_zero_floor(self):
+        y = np.array([0.0, 1e-3, np.nan, 0.5, 0.0])
+        np.testing.assert_array_equal(floor_zeros(y), [ZERO_FLOOR, 1e-3, np.nan, 0.5, ZERO_FLOOR])
+        lo, hi = default_ylim([y, np.array([2e-4, 0.0])])                   # zeros not used
+        self.assertAlmostEqual(lo, 2e-4 / 1.5)
+        self.assertAlmostEqual(hi, 0.75)
+        self.assertIsNone(default_ylim([np.zeros(3)]))
+
     def test_figures(self):
         self.assertEqual(file_name("c_{name}.png", "Île de la Réunion (FR)"), "c_le_de_la_Runion_FR.png")
         for mode, extra in (("release", {}), ("delay", {"release_times": ["2000-01-13"]}),
                             ("both", {"release_times": ["2000-01-08", "2000-01-18"], "delay": 20})):
-            ss, written = series_figures([self.d], self.loc, mode=mode, window=10,
-                                         output=self.out(mode + "_{name}.png"), **extra)
-            self.assertEqual(written, [self.out(mode + "_Site_A.png"), self.out(mode + "_Land_spot.png")])
-            for p in written:
-                with Image.open(p) as im:
-                    self.assertGreater(im.size[0], 500)
+            sizes = []
+            for show in (False, True):
+                ss, written = series_figures([self.d], self.loc, mode=mode, window=10, map=show,
+                                             output=self.out(mode + "_{name}.png"), **extra)
+                self.assertEqual(written, [self.out(mode + "_Site_A.png"), self.out(mode + "_Land_spot.png")])
+                with Image.open(written[0]) as im:
+                    sizes.append(im.size[0])
+            self.assertGreater(sizes[1], sizes[0])                           # the map widens the figure
         with self.assertRaises(ValueError):
             series_figures([self.d], self.loc, output=self.out("one.png"))      # several locations, no {name}
         with self.assertRaises(ValueError):
             series_figures([self.d], self.loc, output=self.out("x_{name}.gif"))
         with self.assertRaises(ValueError):
             series_figures([self.d], self.loc, ylim=(0, 1), output=self.out("x_{name}.png"))
-        main([self.d, "--locations", self.loc, "--members", "1", "2", "--ylim", "1e-4", "1",
+        main([self.d, "--locations", self.loc, "--members", "1", "2", "--ylim", "1e-4", "1", "--map",
               "-o", self.out("cli_{name}.png")])
         self.assertTrue(os.path.exists(self.out("cli_Site_A.png")))
         self.assertIsNone(DEFAULTS["locations"])
+        self.assertFalse(DEFAULTS["map"])
 
 
 if __name__ == "__main__":

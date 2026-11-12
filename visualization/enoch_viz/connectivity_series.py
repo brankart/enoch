@@ -6,7 +6,7 @@ files of ``enoch connectivity`` (one PNG figure per location).
         [--window DAYS] [--period DATE DATE] [--delays D0 D1] [--block N]
         [--quantity first_arrival | occupancy] [--members M ...]
         [--stat none | mean | median | min | max | pooled] [--label L]
-        [--max-distance KM] [-o connectivity_{name}.png]
+        [--max-distance KM] [--map] [-o connectivity_{name}.png]
 
 `paths`: connectivity files (one per member and label), or directories
 holding them (default: the current directory), as for
@@ -19,7 +19,7 @@ represented by one destination of the file: the nearest destination block (of
 ``--block`` × ``--block`` model cells) with ocean cells, by great-circle
 distance between the location and the block centre; it must be closer than
 ``--max-distance`` (default: 1.5 × the local width of a block). The figure
-gives the block and its distance. First arrivals in different blocks cannot be
+gives the block and its distance (and, with ``--map``, draws them). First arrivals in different blocks cannot be
 added (a particle may reach both), so a location is a single block: for an
 island wider than a block, it is one coastal block, not the whole island.
 
@@ -39,19 +39,25 @@ Modes (abscissa):
 - ``delay``: C as a function of the delay for one source window centred on
   ``--release-time`` (default: all release bins complete for the largest
   delay drawn, equal weights); delays beyond the complete data are not drawn;
-- ``both``: the ``release`` curve, with the ``delay`` curves of a few source
-  times (``--release-time T1 T2 ...``, at most 6) superimposed: each delay
-  curve starts at its source time t (marked on the release curve) and is
-  drawn at the date t + delay, so that it shows the fraction arrived by each
-  date; at delay D it equals the release curve at t.
+- ``both``: the ``release`` curve (solid), with a dashed curve joining it at
+  each of a few source times T (``--release-time T1 T2 ...``, at most 6,
+  marked by circles): for dt from D down to 0, the connectivity of the
+  source window centred on T − dt at delay D − dt, drawn at T − dt; dt runs
+  over the multiples of the release bin width with D − dt the end of a delay
+  bin (delay 0 itself is not stored). At dt = 0 it is the release curve at T.
 
-Members: every member drawn is a curve (categorical colours in fixed order,
-up to 8 members; with more, thin grey lines). ``--stat`` adds the ensemble
-statistic over the members (default: the mean, when there are several).
+Members: every member drawn is a thin curve (categorical colours in fixed
+order, up to 8 members; with more, thin grey lines). ``--stat`` adds the
+ensemble statistic over the members (default: the mean, when there are
+several).
 
-Ordinate: logarithmic; C = 0 is not drawn (gaps). A small map next to the
-curves shows the location (cross), the destination block (black outline),
-land in light grey and the model coastline in black.
+Ordinate: logarithmic. C = 0 is drawn at ZERO_FLOOR = 1e-32, far below the
+ordinate range, so the curve goes down to the abscissa axis; it is not used
+for the default range (smallest and largest positive values drawn).
+
+``--map`` (optional) adds a small map next to the curves: the location
+(cross), the destination block (black outline), land in light grey and the
+model coastline in black.
 
 All optional parameters have defaults (see `DEFAULTS` and ``--help``).
 """
@@ -83,7 +89,7 @@ DEFAULTS = {
     "release_times": None,      # delay: one source time; both: 1 to MAX_RELEASE_TIMES (required)
     "window": None,             # source window [days] (default: one release bin)
     "period": None,             # release / both: (first, last) source time drawn (default: all complete)
-    "delays": None,             # delay / both: (first, last) delay drawn [days] (default: all)
+    "delays": None,             # delay: (first, last) delay drawn [days] (default: all)
     "block": None,              # destination block size (default: the smallest of the file)
     "quantity": "first_arrival",
     "members": None,            # all members found
@@ -91,6 +97,7 @@ DEFAULTS = {
     "label": None,              # the label of the files (first in alphabetical order if several)
     "max_distance": None,       # [km] (default: 1.5 × the local block width)
     "ylim": None,               # ordinate range (default: positive values drawn)
+    "map": False,               # small map of the location and its destination block next to the curves
     "map_size": 4.0,            # width and height of the location map [degrees]
     "dpi": 110,
     "title": None,              # default: location name, label, block size
@@ -98,6 +105,7 @@ DEFAULTS = {
 }
 
 STATS = ("none", "mean", "median", "min", "max", "pooled")
+ZERO_FLOOR = 1e-32              # zero connectivity drawn at this value (below the ordinate range)
 MODES = ("release", "delay", "both")
 MAX_RELEASE_TIMES = 6
 EARTH_RADIUS_KM = 6371.0
@@ -207,7 +215,8 @@ class Curve:
     members: np.ndarray        # (member, x) fractions
     stat: np.ndarray           # (x,) or None
     source: str = ""           # description of the source window (delay curves)
-    t_source: float = np.nan   # centre of the source window [s] (delay curves)
+    t_source: float = np.nan   # centre of the source window [s] (delay curves); mode both: T
+    delay: np.ndarray = None   # mode both: delay D − dt of each point [s]
 
 
 @dataclass
@@ -254,6 +263,8 @@ def compute_series(paths=None, locations=None, mode="release", delay=None, relea
         raise ValueError(f"mode both: give 1 to {MAX_RELEASE_TIMES} --release-time")
     if mode == "release" and release_times:
         raise ValueError("mode release: --release-time is not used (use mode delay or both)")
+    if mode == "both" and delays is not None:
+        raise ValueError("mode both: --delays is not used (the dashed curves go from delay D down)")
 
     found = find_count_files(paths or DEFAULTS["paths"])
     if not found:
@@ -308,7 +319,7 @@ def compute_series(paths=None, locations=None, mode="release", delay=None, relea
         dsel = [a for a in dsel if d0 * DAY - 1e-6 <= bins.delay_end[a] <= d1 * DAY + 1e-6]
         if not dsel:
             raise ValueError(f"no delay bin ends within {d0}–{d1} days")
-    need = a_rel + 1 if mode == "release" else (max(dsel) + 1 if mode == "delay" else max(a_rel, max(dsel)) + 1)
+    need = max(dsel) + 1 if mode == "delay" else a_rel + 1
 
     reads = [read_series(f, quantity, block, [(d.j, d.i) for d in dests], need) for f in files]
     num = np.stack([c for c, _ in reads])                              # (member, delay, release bin, location)
@@ -329,7 +340,36 @@ def compute_series(paths=None, locations=None, mode="release", delay=None, relea
         for q, s in enumerate(series):
             s.release = Curve(centre[frames], n[..., q] / r, ensemble_curve(n[..., q], r, stat))
 
-    if mode in ("delay", "both"):
+    if mode == "both":
+        complete = [b for b in range(k, nb - k) if ok[b - k:b + k + 1].all()]
+        for t_text in release_times:
+            t = _parse_time(t_text, bins.time_units)
+            bt = int(np.argmin(np.abs(centre - t)))
+            if not (bins.release_start.min() <= t <= bins.release_end.max()) or bt not in complete:
+                raise ValueError(f"{t_text}: not a source time of the release curve (complete data at "
+                                 f"delay {bins.delay_end[a_rel] / DAY:g} d)")
+            # dashed curve: for dt = D − delay_end(a) ≥ 0, a multiple of the release bin width, the
+            # source window centred on T − dt at delay D − dt, drawn at T − dt
+            pts = []
+            for a in range(a_rel, -1, -1):
+                q = (bins.delay_end[a_rel] - bins.delay_end[a]) / bins.release_bin_s
+                if abs(q - round(q)) > 1e-6:
+                    continue
+                b = bt - int(round(q))
+                if b - k < 0:
+                    break
+                if usable(bins, bins.delay_end[a])[b - k:b + k + 1].all() and (released0[b - k:b + k + 1] > 0).all():
+                    pts.append((b, a))
+            pts.reverse()                                                 # increasing source time
+            n = np.stack([[w @ num[m, a, b - k:b + k + 1] for b, a in pts] for m in range(len(files))])
+            r = np.stack([[w @ rel[m, b - k:b + k + 1] for b, a in pts] for m in range(len(files))])
+            src = f"release {_date(centre[bt], bins.time_units)} ± {0.5 * w.sum() * bins.release_bin_s / DAY:g} d"
+            for q, s in enumerate(series):
+                s.delays.append(Curve(centre[[b for b, _ in pts]], n[..., q] / r,
+                                      ensemble_curve(n[..., q], r, stat), src, centre[bt],
+                                      bins.delay_end[[a for _, a in pts]]))
+
+    if mode == "delay":
         times = release_times or [None]
         for t_text in times:
             if t_text is None:
@@ -386,21 +426,36 @@ def file_name(pattern, name):
 
 def _member_styles(members):
     if len(members) <= len(style.CATEGORICAL):
-        return [dict(color=style.CATEGORICAL[n], linewidth=1.5) for n in range(len(members))]
-    return [dict(color=style.INK_MUTED, linewidth=0.8, alpha=0.7) for _ in members]
+        return [dict(color=style.CATEGORICAL[n], linewidth=0.9) for n in range(len(members))]
+    return [dict(color=style.INK_MUTED, linewidth=0.5, alpha=0.6) for _ in members]
 
 
-def series_figure(ss, s, output, ylim=None, map_size=8.0, dpi=110, title=None):
+def floor_zeros(y):
+    """Values drawn: C = 0 replaced by ZERO_FLOOR (NaN kept: no data)."""
+    return np.where(np.isfinite(y) & (y <= 0), ZERO_FLOOR, y)
+
+
+def default_ylim(curves):
+    """Ordinate range from the positive values of the curves (zeros excluded):
+    smallest / 1.5 to min(1, largest × 1.5); None if there is none."""
+    vals = np.concatenate([np.ravel(v) for v in curves])
+    vals = vals[np.isfinite(vals) & (vals > 0)]
+    if not vals.size:
+        return None
+    return vals.min() / 1.5, min(1.0, vals.max() * 1.5)
+
+
+def series_figure(ss, s, output, ylim=None, show_map=False, map_size=4.0, dpi=110, title=None):
     """One PNG figure for the Series `s` of the SeriesSet `ss`."""
     mstyle = _member_styles(ss.members)
-    stat_style = dict(color=style.INK_PRIMARY, linewidth=2.0)
+    stat_style = dict(color=style.INK_PRIMARY, linewidth=1.8)
     word = "within" if ss.quantity == "first_arrival" else "at age"
     ylabel = ("fraction of released particles that reached the destination" if ss.quantity == "first_arrival"
               else "fraction of released particles in the destination")
     win = f"source window {ss.window_s / DAY:g} d"
     with plt.rc_context(style.rc()):
-        fig = plt.figure(figsize=(9.6, 4.4), constrained_layout=True)
-        gs = fig.add_gridspec(1, 2, width_ratios=[3.0, 1.0])
+        fig = plt.figure(figsize=(9.6, 4.4) if show_map else (7.6, 4.4), constrained_layout=True)
+        gs = fig.add_gridspec(1, 2, width_ratios=[3.0, 1.0]) if show_map else fig.add_gridspec(1, 1)
         ax = fig.add_subplot(gs[0])
         style.apply(ax)
         ax.set_yscale("log", nonpositive="mask")
@@ -408,13 +463,8 @@ def series_figure(ss, s, output, ylim=None, map_size=8.0, dpi=110, title=None):
         positive = []
 
         def line(x, y, linestyle, st):
-            ax.plot(x, y, linestyle=linestyle, **st)
-            # positive values between two zeros (or ends) are not part of a segment: dots
-            pos = np.isfinite(y) & (y > 0)
-            prev, nxt = np.r_[False, pos[:-1]], np.r_[pos[1:], False]
-            alone = pos & ~prev & ~nxt
-            if alone.any():
-                ax.plot(np.asarray(x)[alone], y[alone], "o", markersize=3, color=st["color"])
+            # zeros drawn at ZERO_FLOOR (below the axis: the curve goes down to it), not used for the range
+            ax.plot(x, floor_zeros(y), linestyle=linestyle, **st)
             positive.append(y)
 
         def plot(x, curve, linestyle="-"):
@@ -430,8 +480,7 @@ def series_figure(ss, s, output, ylim=None, map_size=8.0, dpi=110, title=None):
             sub = f"{win} · {word} {ss.delay_s / DAY:g} d"
             if ss.mode == "both":
                 for c in s.delays:
-                    xd = _datetime(c.t_source + c.x, ss.time_units)
-                    plot(xd, c, linestyle="--")
+                    plot(_datetime(c.x, ss.time_units), c, linestyle="--")
                     # source time marked on the release curves (when it is one of their points)
                     k = np.flatnonzero(np.abs(s.release.x - c.t_source) < 1.0)
                     if k.size:
@@ -439,11 +488,12 @@ def series_figure(ss, s, output, ylim=None, map_size=8.0, dpi=110, title=None):
                         ys += [s.release.stat[k[0]]] if s.release.stat is not None else []
                         ax.plot([_datetime(c.t_source, ss.time_units)] * len(ys), ys, "o", markersize=8,
                                 markerfacecolor=style.SURFACE, markeredgecolor=style.INK_PRIMARY, zorder=5)
-                sub += f" (solid); dashed: {word} each delay, from the marked source times, drawn at " \
-                       "source time + delay"
-                handles += [Line2D([], [], color=style.INK_SECONDARY, linestyle="-", label=f"{word} {ss.delay_s / DAY:g} d"),
-                            Line2D([], [], color=style.INK_SECONDARY, linestyle="--", label="from a source time")]
-                ax.set_xlabel("date")
+                sub += f" (solid); dashed, towards each marked time T: source T − dt {word} " \
+                       f"{ss.delay_s / DAY:g} d − dt"
+                handles += [Line2D([], [], color=style.INK_SECONDARY, linestyle="-",
+                                   label=f"{word} {ss.delay_s / DAY:g} d"),
+                            Line2D([], [], color=style.INK_SECONDARY, linestyle="--",
+                                   label=f"{word} {ss.delay_s / DAY:g} d − dt")]
         else:
             c = s.delays[0]
             plot(c.x / DAY, c)
@@ -458,15 +508,19 @@ def series_figure(ss, s, output, ylim=None, map_size=8.0, dpi=110, title=None):
                            Line2D([], [], label=f"{ss.stat} of members", **stat_style))
         ax.legend(handles=handles, loc="best")
         ax.set_ylabel(ylabel)
-        vals = np.concatenate([np.ravel(v) for v in positive])
-        vals = vals[np.isfinite(vals) & (vals > 0)]
-        if ylim is not None:
-            ax.set_ylim(*ylim)
-        elif vals.size:
-            ax.set_ylim(vals.min() / 1.5, min(1.0, vals.max() * 1.5))
+        lim = ylim if ylim is not None else default_ylim(positive)
+        if lim is not None:
+            ax.set_ylim(*lim)
         d = s.destination
         name = title or f"{s.location.name} · {ss.label} · blocks of {ss.block}×{ss.block} cells"
         ax.set_title(f"{name}\n{sub}", loc="left", fontsize="medium")
+        if not show_map:
+            ax.text(1.0, -0.13, f"destination block {d.lon:.2f}°E {d.lat:.2f}°N, {d.distance_km:.1f} km "
+                    f"from {s.location.lon:g}°E {s.location.lat:g}°N", transform=ax.transAxes, ha="right",
+                    va="top", fontsize="small", color=style.INK_SECONDARY)
+            fig.savefig(output, dpi=dpi)
+            plt.close(fig)
+            return
 
         mp = fig.add_subplot(gs[1])
         style.apply(mp)
@@ -491,7 +545,7 @@ def series_figure(ss, s, output, ylim=None, map_size=8.0, dpi=110, title=None):
 
 def series_figures(paths=None, locations=None, mode=None, delay=None, release_times=None, window=None,
                    period=None, delays=None, block=None, quantity=None, members=None, stat=None, label=None,
-                   max_distance=None, ylim=None, map_size=None, dpi=None, title=None, output=None):
+                   max_distance=None, ylim=None, map=None, map_size=None, dpi=None, title=None, output=None):
     """Write one PNG per location. Unset arguments take the values of
     `DEFAULTS`. Returns (SeriesSet, list of the files written)."""
     args = dict(DEFAULTS)
@@ -499,7 +553,7 @@ def series_figures(paths=None, locations=None, mode=None, delay=None, release_ti
                                        release_times=release_times, window=window, period=period,
                                        delays=delays, block=block, quantity=quantity, members=members,
                                        stat=stat, label=label, max_distance=max_distance, ylim=ylim,
-                                       map_size=map_size, dpi=dpi, title=title,
+                                       map=map, map_size=map_size, dpi=dpi, title=title,
                                        output=output).items() if v is not None})
     out = args["output"]
     if not out.endswith(".png"):
@@ -516,7 +570,7 @@ def series_figures(paths=None, locations=None, mode=None, delay=None, release_ti
         path = file_name(out, s.location.name)
         if path in written:
             raise ValueError(f"two locations give the same file name {path}")
-        series_figure(ss, s, path, args["ylim"], args["map_size"], args["dpi"], args["title"])
+        series_figure(ss, s, path, args["ylim"], args["map"], args["map_size"], args["dpi"], args["title"])
         written.append(path)
     return ss, written
 
@@ -531,8 +585,8 @@ def main(argv=None):
     p.add_argument("--locations", required=True, help="text file, one location per line: 'name lon lat'")
     p.add_argument("--mode", choices=MODES, default=d["mode"],
                    help="abscissa: source time at a fixed delay (release, default), delay for a fixed "
-                        "source window (delay), or the release curve with delay curves of a few source "
-                        "times (both)")
+                        "source window (delay), or the release curve joined by dashed curves at a few "
+                        "source times (both)")
     p.add_argument("--delay", type=float,
                    help="release / both: delay D [days], the end of a delay bin (default: the largest)")
     p.add_argument("--release-time", nargs="+", dest="release_times",
@@ -544,7 +598,7 @@ def main(argv=None):
     p.add_argument("--period", nargs=2, metavar=("FIRST", "LAST"),
                    help="release / both: first and last source times, 'YYYY-MM-DD' (default: all complete)")
     p.add_argument("--delays", type=float, nargs=2, metavar=("D0", "D1"),
-                   help="delay / both: first and last delays drawn [days] (default: all)")
+                   help="delay: first and last delays drawn [days] (default: all)")
     p.add_argument("--block", type=int, help="destination block size of the file (default: the smallest)")
     p.add_argument("--quantity", choices=QUANTITIES, default=d["quantity"],
                    help="first_arrival: reached within the delay (default); occupancy: present at that age")
@@ -557,6 +611,8 @@ def main(argv=None):
                         "(default: 1.5 × the local block width)")
     p.add_argument("--ylim", type=float, nargs=2, metavar=("YMIN", "YMAX"),
                    help="ordinate range (default: the positive values drawn)")
+    p.add_argument("--map", action="store_true",
+                   help="add a small map of the location and its destination block (default: no map)")
     p.add_argument("--map-size", type=float, default=d["map_size"],
                    help=f"width of the location map [degrees] (default {d['map_size']:g})")
     p.add_argument("--dpi", type=int, default=d["dpi"])
@@ -568,7 +624,7 @@ def main(argv=None):
                                  release_times=a.release_times, window=a.window, period=a.period,
                                  delays=a.delays, block=a.block, quantity=a.quantity, members=a.members,
                                  stat=a.stat, label=a.label, max_distance=a.max_distance, ylim=a.ylim,
-                                 map_size=a.map_size, dpi=a.dpi, title=a.title, output=a.output)
+                                 map=a.map, map_size=a.map_size, dpi=a.dpi, title=a.title, output=a.output)
     for s, path in zip(ss.series, written):
         d = s.destination
         print(f"{s.location.name}: block ({d.j}, {d.i}) of {ss.block}×{ss.block} cells, centre "

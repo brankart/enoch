@@ -177,10 +177,13 @@ python -m enoch_viz.connectivity_series work/connectivity --locations locations.
 # Over delay, for a source window of 30 days centred on 1 Jan 2018
 python -m enoch_viz.connectivity_series work/connectivity --locations locations.txt \
     --mode delay --release-time 2018-01-01 --window 30 --block 3 -o "delay_{name}.png"
-# Both: the source-time curve, with the delay curves of three source times
+# Both: the source-time curve, joined at three source times by dashed curves
 python -m enoch_viz.connectivity_series work/connectivity --locations locations.txt \
     --mode both --delay 60 --release-time 2017-10-01 2018-01-01 2018-04-01 \
     --window 30 --block 3 -o "both_{name}.png"
+# With a small map of the location and its destination block
+python -m enoch_viz.connectivity_series work/connectivity --locations locations.txt \
+    --delay 60 --window 30 --block 3 --map -o "map_{name}.png"
 ```
 
 One PNG per location (`{name}` in `-o` is replaced by the location name). The
@@ -195,23 +198,27 @@ the connectivity maps above (fraction of the released particles, log scale).
     both), so a location is one block. For an island wider than a block
     (e.g. Reunion with 1 × 1 cells), it is one coastal block, not the whole
     island; a larger `--block` covers more of it.
-  - The figure shows the location (+) and the block (outline) on a small map
-    (land light grey, coastline black), with the distance; the command also
-    prints them.
+  - The figure gives the block centre and its distance (the command also
+    prints them). `--map` adds a small map of the location (+) and the block
+    (outline), with land light grey and the coastline black.  It is off by
+    default, since many figures are made for the same locations.
 - **Modes (abscissa):**
   - `release` (default): C as a function of the source time (window centre)
     at a fixed delay D;
   - `delay`: C as a function of the delay for one source window. Delays that
     not all particles of the window reached are not drawn (the curve stops);
-  - `both`: the `release` curve (solid) with the delay curves (dashed) of
-    1–6 source times, drawn at the date source time + delay; each starts
-    at its source time, marked by circles on the solid curves, and equals
-    the solid curve there at delay D.
-- **Members:** one curve per member (categorical colours in fixed order, up
-  to 8; thin grey lines above), plus the ensemble statistic in black
-  (`--stat`, default mean; `none` to omit it).
-- **Zeros:** not drawn on the log scale (gaps); an isolated positive value
-  between zeros is drawn as a dot.
+  - `both`: the `release` curve (solid), joined at 1–6 source times T
+    (marked by circles) by dashed curves: for dt from D down to 0, the
+    connectivity of the source window centred on T − dt at delay D − dt,
+    drawn at T − dt. dt runs over the multiples of the release bin width
+    with D − dt the end of a delay bin (delay 0 is not stored, so the
+    shortest delay is one delay bin). At dt = 0 it is the solid curve at T.
+- **Members:** one thin curve per member (categorical colours in fixed
+  order, up to 8; thin grey lines above, e.g. for 30 members), plus the
+  ensemble statistic in black (`--stat`, default mean; `none` to omit it).
+- **Zeros:** drawn at 10⁻³², far below the ordinate range, so the curve
+  goes down to the abscissa axis. Zeros are not used for the default range
+  (smallest and largest positive values drawn).
 
 | Option | Default | Meaning |
 |---|---|---|
@@ -222,7 +229,7 @@ the connectivity maps above (fraction of the released particles, log scale).
 | `--release-time` | all release bins with complete data (`delay`) | `delay`: one source time; `both`: 1 to 6 (required) |
 | `--window` | one release bin | source window [days], centred, multiple of the release bin width |
 | `--period FIRST LAST` | all with complete data | `release` / `both`: source times drawn |
-| `--delays D0 D1` | all | `delay` / `both`: delays drawn [days] |
+| `--delays D0 D1` | all | `delay`: delays drawn [days] |
 | `--block` | smallest of the file | destination block size |
 | `--quantity` | `first_arrival` | `first_arrival` or `occupancy` |
 | `--members` | all found | members drawn |
@@ -230,6 +237,7 @@ the connectivity maps above (fraction of the released particles, log scale).
 | `--label` | the label of the files | label of the particles |
 | `--max-distance` | 1.5 × local block width | largest location–block distance [km] |
 | `--ylim YMIN YMAX` | positive values drawn | ordinate range |
+| `--map` | off | add the small map of the location and its block |
 | `--map-size` | 4 | width of the location map [°] |
 | `--dpi`, `--title` | 110, location · label · block | resolution, title |
 | `-o` | `connectivity_{name}.png` | output pattern (`.png`) |
