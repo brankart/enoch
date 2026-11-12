@@ -26,9 +26,9 @@
 # well-mixed distribution, "clamp" does not (particles accumulate at z = 0).
 #
 # Diffusivity providers implement `diffusivity_at(d, lon, lat, depth, t)`
-# returning (Kh, Kv, ∂Kv/∂z). Only constant diffusivities exist now; a
-# provider reading Kv from model files (W points) will implement the same
-# function.
+# returning (Kh, Kv, ∂Kv/∂z) (constant diffusivities). Kv read from model
+# files, with sub-steps and a well-mixed treatment of strongly mixed layers:
+# src/Advection/model_diffusivity.jl (its own `diffuse` method).
 
 struct ConstantDiffusivity
     kh_m2_s :: Float64
@@ -58,6 +58,13 @@ end
 
 uses_vertical_diffusion(rw::RandomWalk{ConstantDiffusivity}) = rw.diffusivity.kv_m2_s > 0
 uses_vertical_diffusion(::Nothing) = false
+
+# Time windows of the diffusivity (model Kv, src/Advection/model_diffusivity.jl).
+windows(::Nothing) = ()
+windows(::ConstantDiffusivity) = ()
+windows(rw::RandomWalk) = windows(rw.diffusivity)
+ensure_window!(::Nothing, ta, tb) = nothing
+ensure_window!(rw::RandomWalk, ta, tb) = (foreach(w -> ensure_window!(w, ta, tb), windows(rw)); rw)
 
 """
     diffuse(rw, grid, x, id, step, t, dt) -> x

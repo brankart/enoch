@@ -52,3 +52,49 @@ uniform in an incompressible flow (`src/Diagnostics/uniformity.jl`).
   particles of 2·10⁶ are lost (overshoots of the time stepping).
 - The full tables are written to `output/report_linear.md` and
   `output/report_flux.md`.
+
+## Part B: Kv from the model (`kv_source = "model"`)
+
+- **`advect_flux_kv.toml`:** `cgrid_flux`, Kv from `voavt` (the summer means
+  of these files: Kv is mostly 10⁻⁵–10⁻³ m²/s, with thin near-surface
+  spikes up to 10 m²/s), Kh = 0, coast lost.
+- **`advect_flux_kv_kh.toml`:** the same with Kh = 10 m²/s, coast and bottom
+  reflected.
+  - The bottom must be reflecting with horizontal diffusion: with
+    `bottom = "lost"` a first run lost 9 % of the particles in 5 days,
+    through horizontal steps into shallower columns.
+- **Convective test:** `make_convective_kv.jl` writes a W file with voavt =
+  10 m²/s above 800 m in the South Adriatic Pit (17°E–19°E,
+  41.3°N–42.3°N). `seed_pit.toml` seeds 10⁶ particles within 250 km of
+  18°E 41.8°N, and `advect_flux_convective.toml` advects them (Kh = 0, coast
+  lost); core of 100 km.
+
+| Day 5 | Kv model, Kh = 0 | Kv model, Kh = 10 | convective Kv (pit) |
+|---|---|---|---|
+| Σn/Σλ, whole core | 1.000 ± 0.002 | 1.000 ± 0.002 | 1.000 ± 0.001 |
+| Σn/Σλ, bottom cells away from the coast | 1.004 ± 0.008 | **0.835 ± 0.007** | 1.002 ± 0.006 |
+| Σn/Σλ, cells next to the coast | 1.016 ± 0.007 (1.008 at day 0) | 1.072 ± 0.007 | 0.976 ± 0.024 (0.960 at day 0) |
+| Index of dispersion (day 0) | 0.981 (0.980) | **1.734** (0.980) | 1.018 (1.012) |
+| Lost | 8 bottom, 9 coast (of 2·10⁶) | 0 | 2 bottom, 1 coast (of 10⁶) |
+| Stepping (8 threads) | 73.5 s (33.8 s without Kv) | 78.7 s | 68.5 s (10⁶ particles) |
+
+- **Convective mixing:** the 4929 particles starting above 50 m in the
+  centre of the pit (17.5°E–18.5°E, 41.6°N–42.0°N) are spread over the
+  convective layer within one day. Their depth percentiles 10/50/90 are
+  82/388/736 m at day 1 and 84/392/747 m at day 5, against 82/410/738 m for
+  a uniform distribution over 0–820 m (the layer and the cell holding 800 m).
+  None goes below 900 m.
+
+- **Horizontal diffusion on z-levels (not Kv) breaks uniformity near the
+  bottom:** with Kh = 10 m²/s, the bottom cells lose 16 % of their particles
+  in 5 days and the index of dispersion grows to 1.73. Kv alone keeps
+  uniformity (first column).
+  - **Cause:** a horizontal step that ends in a land cell at the particle's
+    depth (a bathymetry step) is handled by the bottom rule. `reflect` lifts
+    the particle into the shallower column, and `lost` loses it (9 % in 5
+    days).
+  - **Needed for a well-mixed horizontal diffusion:** a reflection on the
+    land faces at the particle's depth, like the coast reflection, which
+    only sees land columns.
+  - This limitation predates INSTRUCT11 and is not changed here
+    (POSTPONED).

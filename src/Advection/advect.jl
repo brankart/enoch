@@ -55,6 +55,12 @@ function advect!(particles::Particles, velocity, grid::CGrid;
     mode in ("3d", "2d") || throw(ArgumentError("mode must be \"3d\" or \"2d\""))
     mode == "2d" && uses_vertical_diffusion(diffusion) &&
         throw(ArgumentError("vertical diffusion (Kv > 0) is not allowed in 2d mode"))
+    if diffusion isa RandomWalk{<:ModelDiffusivity}
+        direction == "forward" ||
+            throw(ArgumentError("Kv from the model (kv_source = \"model\") is implemented for forward runs only"))
+        grid isa CurvilinearCGrid ||
+            throw(ArgumentError("Kv from the model (kv_source = \"model\") needs a NEMO curvilinear grid"))
+    end
     sync_every >= 1 || throw(ArgumentError("sync_every must be ≥ 1"))
     max_age_s > 0 || throw(ArgumentError("max_age_s must be positive"))
 
@@ -64,6 +70,8 @@ function advect!(particles::Particles, velocity, grid::CGrid;
     dt = direction == "forward" ? Float64(timestep_s) : -Float64(timestep_s)
     t_start = Float64(start_time_s)
     t_end = t_start + nsteps * dt
+    all(w -> covers_time(w, t_start) && covers_time(w, t_end), windows(diffusion)) ||
+        throw(ArgumentError("run interval not covered by the Kv records"))
     covers_time(velocity, t_start) && covers_time(velocity, t_end) ||
         throw(ArgumentError("run interval [$(min(t_start, t_end)), $(max(t_start, t_end))] s " *
                             "not covered by the velocity records"))
@@ -81,7 +89,7 @@ function advect!(particles::Particles, velocity, grid::CGrid;
     # With background reading, the time loop runs in a task of the default
     # thread pool, so that the interactive thread (where the calling task
     # usually runs) is free for the reading tasks.
-    any(w -> w.prefetch, windows(velocity)) ? run_on_default_pool(time_loop) : time_loop()
+    any(w -> w.prefetch, (windows(velocity)..., windows(diffusion)...)) ? run_on_default_pool(time_loop) : time_loop()
     return particles
 end
 
@@ -200,13 +208,18 @@ function run_cpu!(particles, velocity, grid, r)
     t_start, dt, nsteps, callback = r.t_start, r.dt, r.nsteps, r.callback
     s = r.schedule
     ensure_window!(velocity, t_start, t_start + (nsteps > 0 ? dt : 0.0))
+    ensure_window!(r.diffusion, t_start, t_start + (nsteps > 0 ? dt : 0.0))
     release!(particles, grid, velocity, t_start, dt, release_range(s, 0))
     callback === nothing || callback(particles, t_start, 0)
     for n in 0:nsteps-1
         t = t_start + n * dt
         ensure_window!(velocity, t, t + dt)
+        ensure_window!(r.diffusion, t, t + dt)
         # Background reading (windows with prefetch): next record of the run.
-        n + 1 < nsteps && prefetch!(velocity, t + dt, t_start + nsteps * dt)
+        if n + 1 < nsteps
+            prefetch!(velocity, t + dt, t_start + nsteps * dt)
+            r.diffusion === nothing || prefetch!(r.diffusion, t + dt, t_start + nsteps * dt)
+        end
         t_next = t_start + (n + 1) * dt
         step_particles!(r.stepper, particles, velocity, grid, r.boundaries, r.diffusion, r.three_d,
                         n + 1 + r.step_offset, t, dt, t_next, r.max_age, stepping_range(s, n))
@@ -223,12 +236,14 @@ function run_device!(device, particles, velocity, grid, r)
     t_start, dt, nsteps, callback = r.t_start, r.dt, r.nsteps, r.callback
     dgrid = device_grid(device, grid)
     attach_device!(velocity, device)
+    r.diffusion === nothing || attach_device!(r.diffusion, device)
     dp = device_particles(device, particles)
     s = r.schedule
     # Kernel over the particles of `range` (contiguous).
     run_range!(f, range, args...) =
         isempty(range) || launch!(device, f, length(range), first(range) - 1, args...)
     ensure_window!(velocity, t_start, t_start + (nsteps > 0 ? dt : 0.0))
+    ensure_window!(r.diffusion, t_start, t_start + (nsteps > 0 ? dt : 0.0))
     run_range!(release_kernel!, release_range(s, 0), dp, dgrid, kernel_velocity(velocity, dgrid), t_start, dt)
     synchronize(device)
     copy_to_host!(particles, dp)
@@ -236,11 +251,16 @@ function run_device!(device, particles, velocity, grid, r)
     for k in 0:nsteps-1
         t = t_start + k * dt
         ensure_window!(velocity, t, t + dt)
-        k + 1 < nsteps && prefetch!(velocity, t + dt, t_start + nsteps * dt)
+        ensure_window!(r.diffusion, t, t + dt)
+        if k + 1 < nsteps
+            prefetch!(velocity, t + dt, t_start + nsteps * dt)
+            r.diffusion === nothing || prefetch!(r.diffusion, t + dt, t_start + nsteps * dt)
+        end
         t_next = t_start + (k + 1) * dt
         kv = kernel_velocity(velocity, dgrid)
         run_range!(step_kernel!, stepping_range(s, k), dp, r.stepper, kv, dgrid, r.boundaries,
-                   r.diffusion, r.three_d, k + 1 + r.step_offset, t, dt, t_next, r.max_age)
+                   kernel_diffusion(r.diffusion, dgrid), r.three_d, k + 1 + r.step_offset, t, dt, t_next,
+                   r.max_age)
         run_range!(release_kernel!, release_range(s, k + 1), dp, dgrid, kv, t_next, dt)
         synchronize(device)
         if k + 1 == nsteps

@@ -280,10 +280,18 @@ overwrite = true
   volume, but trajectories are less smooth (see
   [numerics.md](numerics.md)).
 - **2-D mode:** `mode = "2d"` doesn't allow vertical diffusion
-  (`kv_m2_s` must be 0).
+  (`kv_m2_s` must be 0, `kv_source = "constant"`).
 
-**`[boundaries]`:** `surface = "auto"` reflects when `kv_m2_s > 0` and
-clamps otherwise.
+**`[diffusion]`:** `kv_source = "model"` reads Kv from `kv_var` (default
+`voavt`) in the w_files.
+- **Restrictions:** NEMO curvilinear grids and forward runs only.
+  `kv_m2_s` must then be 0.
+- **Other parameters:** `kh_m2_s` stays a constant; `kv_mixing_ratio` sets
+  which layers are mixed instantly.
+- **Scheme:** see [numerics.md](numerics.md), "Kv from the model".
+
+**`[boundaries]`:** `surface = "auto"` reflects when there is vertical
+diffusion (`kv_m2_s > 0` or `kv_source = "model"`) and clamps otherwise.
 
 **`[tracers]`:** `names` and `files` must have the same length (one file
 pattern per tracer, same rules as `u_files`). Tracer files must have the
@@ -362,7 +370,9 @@ same time origin as the velocity files.
 |---|---|---|---|---|---|
 | `kh_m2_s` | real | `0.0` | m2 s-1 | 0 to 1.0e8 | horizontal diffusivity Kh (0 = no horizontal diffusion) |
 | `kv_m2_s` | real | `0.0` | m2 s-1 | 0 to 10000 | vertical diffusivity Kv (0 = no vertical diffusion; 3d mode only) |
-| `kv_source` | string | `"constant"` |  | `"constant"` | origin of Kv (reading Kv from model files: planned) |
+| `kv_source` | string | `"constant"` |  | `"constant"`, `"model"` | origin of Kv: constant (kv_m2_s), or model (variable kv_var of the w_files, NEMO curvilinear grids, forward runs; kv_m2_s must then be 0) |
+| `kv_var` | string | `"voavt"` |  |  | kv_source = model: vertical diffusivity variable at W points in the w_files |
+| `kv_mixing_ratio` | real | `1.0` |  | 0.001 to 1000000 | kv_source = model: c in the mixed-block criterion L²/K̄ ≤ c·timestep_s (blocks of cells mixing faster are mixed instantly: uniform redistribution) |
 | `seed` | integer | `1` |  | ≥ 0 | seed of the random walk (counter-based, reproducible) |
 | `same_noise_for_all_members` | boolean | `false` |  |  | use the same random increments in every member (else independent) |
 

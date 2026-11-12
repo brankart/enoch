@@ -35,8 +35,14 @@ const DIFFUSION_SPECS = [
                   description = "horizontal diffusivity Kh (0 = no horizontal diffusion)"),
     ParameterSpec("kv_m2_s", Float64, 0.0; units = "m2 s-1", bounds = (0, 1e4),
                   description = "vertical diffusivity Kv (0 = no vertical diffusion; 3d mode only)"),
-    ParameterSpec("kv_source", String, "constant"; allowed = ["constant"],
-                  description = "origin of Kv (reading Kv from model files: planned)"),
+    ParameterSpec("kv_source", String, "constant"; allowed = ["constant", "model"],
+                  description = "origin of Kv: constant (kv_m2_s), or model (variable kv_var of the w_files, " *
+                                "NEMO curvilinear grids, forward runs; kv_m2_s must then be 0)"),
+    ParameterSpec("kv_var", String, "voavt";
+                  description = "kv_source = model: vertical diffusivity variable at W points in the w_files"),
+    ParameterSpec("kv_mixing_ratio", Float64, 1.0; bounds = (1e-3, 1e6),
+                  description = "kv_source = model: c in the mixed-block criterion L²/K̄ ≤ c·timestep_s " *
+                                "(blocks of cells mixing faster are mixed instantly: uniform redistribution)"),
     ParameterSpec("seed", Int, 1; bounds = (0, typemax(Int)),
                   description = "seed of the random walk (counter-based, reproducible)"),
     ParameterSpec("same_noise_for_all_members", Bool, false;
@@ -44,15 +50,22 @@ const DIFFUSION_SPECS = [
 ]
 
 """
-    random_walk(section, member, label) -> RandomWalk or nothing
+    random_walk(section, member, label; diffusivity = nothing) -> RandomWalk or nothing
 
 Sub-grid diffusion from a validated `[diffusion]` section (nothing if
-Kh = Kv = 0). The random stream depends on the seed, the label and, unless
-`same_noise_for_all_members`, the member.
+Kh = Kv = 0 with kv_source = "constant"). With kv_source = "model",
+`diffusivity` is the `ModelDiffusivity` of the member. The random stream
+depends on the seed, the label and, unless `same_noise_for_all_members`,
+the member.
 """
-function random_walk(section, member, label)
-    section["kh_m2_s"] == 0 && section["kv_m2_s"] == 0 && return nothing
+function random_walk(section, member, label; diffusivity = nothing)
     noise_member = section["same_noise_for_all_members"] ? 0 : member
+    if get(section, "kv_source", "constant") == "model"
+        diffusivity === nothing &&
+            throw(ArgumentError("kv_source = \"model\" needs the Kv records of the member"))
+        return RandomWalk(diffusivity, noise_key(section["seed"], noise_member, label))
+    end
+    section["kh_m2_s"] == 0 && section["kv_m2_s"] == 0 && return nothing
     return RandomWalk(; kh_m2_s = section["kh_m2_s"], kv_m2_s = section["kv_m2_s"],
                         seed = section["seed"], member = noise_member, label)
 end

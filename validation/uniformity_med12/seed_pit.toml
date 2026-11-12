@@ -1,0 +1,20 @@
+# Uniform seeding over the whole water column around the South Adriatic Pit
+# (MED12), for the test with a synthetic convective Kv (make_convective_kv.jl).
+
+[seeding]
+method = "uniform"
+label = "pit"
+output_file = "output/particles_{label}.nc"
+time_origin = "1949-12-01 00:00:00"   # time origin of the MED12 files
+grid_file = "data/mesh_mask_MED12_v75_full.nc"
+grid_type = "curvilinear"
+rng_seed = 2
+
+[uniform]
+center_lon_deg = [18.0]
+center_lat_deg = [41.8]
+radius_km = [250.0]                           # core of 100 km: margin 150 km for 5 days
+depth_min_m = 0.0
+depth_max_m = 10000.0
+particles_per_center = 1000000
+release_times_s = [933336000.0]

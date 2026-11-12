@@ -344,10 +344,10 @@ Random walk, Itô form, depth z positive downward:
     dX_h = u_h dt + √(2 Kh) dW_h
     dz   = (−w + ∂Kv/∂z) dt + √(2 Kv) dW_z
 
-Kh, Kv in m² s⁻¹ (constant for now; `kv_m2_s = 0`, `kh_m2_s = 0` disable
-them). The drift ∂Kv/∂z (Visser 1997, Mar. Ecol. Prog. Ser. 158, 275–281)
-vanishes for constant Kv and is already part of the interface for Kv read
-from model files (planned, `kv_source`).
+Kh, Kv in m² s⁻¹, constant with `kv_source = "constant"` (`kv_m2_s = 0`,
+`kh_m2_s = 0` disable them). The drift ∂Kv/∂z (Visser 1997, Mar. Ecol.
+Prog. Ser. 158, 275–281) vanishes for constant Kv. Kv read from the model:
+`kv_source = "model"`, below.
 
 Scheme: after each deterministic step, increments ΔE, ΔN = √(2 Kh |Δt|) ξ
 (converted to degrees at the current latitude) and Δz = √(2 Kv |Δt|) ξ +
@@ -374,6 +374,117 @@ Measured (`test/test_diffusion.jl`, 20 000 particles, no flow):
 var(ΔE)/(2 Kh T) = 1.002, var(ΔN)/(2 Kh T) = 0.999 (Kh = 100 m² s⁻¹, T = 1 day);
 reflected walk E[z²]/(z₀² + 2 Kv T) = 1.003 (exact relation for a reflected
 Gaussian walk); with clamping 3.3 % of the particles sit exactly at z = 0.
+
+
+### Kv from the model (`kv_source = "model"`, `src/Advection/model_diffusivity.jl`, INSTRUCT11)
+
+NEMO curvilinear grids, forward runs. Kv is read from `kv_var` (default
+`voavt`) in the w_files, at W points, linear in time between records. It
+acts in the T column of the particle; Kh stays constant.
+
+**Scheme: the Lagrangian counterpart of NEMO's finite-volume vertical
+diffusion.** NEMO diffuses a tracer between the T cells k − 1 and k through
+the W level k with the flux K_k (C_{k−1} − C_k)/e3w_k, and no flux through
+the surface or the sea floor:
+
+    e3t_k dC_k/dt = K_k (C_{k−1} − C_k)/e3w_k − K_{k+1} (C_k − C_{k+1})/e3w_{k+1}
+
+A particle in cell k jumps to cell k ∓ 1 at the rates K_k/(e3w_k e3t_k) and
+K_{k+1}/(e3w_{k+1} e3t_k), and is placed at a uniformly random depth in the
+cell it reaches.
+- **Exact counterpart:** the probability of finding the particle in each
+  cell obeys the equation above exactly.
+- **Well-mixed condition by construction:** the rates satisfy detailed
+  balance with the cell volumes (e3t_k r(k → k+1) = K_{k+1}/e3w_{k+1} =
+  e3t_{k+1} r(k+1 → k)), so a distribution uniform per unit volume stays
+  uniform. No drift term or interpolation of K is needed.
+- **No artificial grid-scale mixing:** a particle that does not jump keeps
+  its depth.
+- **Geometry:** face depths = cumulated e3t_0 (as in `cgrid_flux`), `e3w_0`
+  of the mesh_mask. The surface and sea-floor values of Kv are not used
+  (no flux; 0 at the sea floor in the MED12 files).
+
+**Why not a continuous random walk.** INSTRUCT11 proposed the Visser walk
+in a K interpolated linearly between W levels, with sub-steps. The model
+profiles defeat it. At the base of a convective layer Kv drops from 10 to
+10⁻⁵ m²/s between two W levels, so K'(z) is large and K → 0 within one
+cell. Sub-steps sized on the cell thickness let particles jump across the
+point where K ≈ 0, and they then pile up below it: in the 1-D test, the
+density of the cell below the layer reached 7 times the uniform value, and
+χ² = 85 626 for 19 degrees of freedom. Resolving that region would need
+steps h ≲ K/K′², i.e. millions of sub-steps. Sharp alternations of K
+between levels also failed (χ² = 104).
+
+**Well-mixed treatment of strongly mixed layers.** Where the jump rates are
+large compared to 1/Δt, the cells are merged into blocks, scanning the
+column from the surface down. Each block is the longest run of cells a..b
+starting after the previous block whose mixing time satisfies
+
+    τ = L · Σ_{k=a+1..b} e3w_k / K_k = L² / K̄  ≤  c |Δt|
+
+with L the block thickness, K̄ the harmonic mean of K, and c =
+`kv_mixing_ratio` (default 1).
+- **Inside a block of several cells:** the particle is placed at a
+  uniformly random depth in the block at every step.
+- **Between blocks:** it jumps across their edge W levels at the rate
+  K_edge/(e3w_edge L_block), with the same detailed balance.
+- **Approximation:** mixing within a block is instantaneous. The error is a
+  timing error ≤ τ ≤ c|Δt|; the slowest diffusive mode decays as
+  exp(−π²t/τ), so with c = 1 the residual after one step is ≤ 5·10⁻⁵.
+- **No threshold on Kv:** a thin spike (e.g. Kv = 1.6 m²/s at one W level
+  with 4·10⁻⁴ above and 5·10⁻⁵ below, as in the MED12 summer means) is
+  merged when it mixes its two cells within c|Δt|, whatever its value.
+- **Cost:** the number of jumps per step stays small. Two cells that could
+  not be merged have K/e3w < (L₁ + L₂)/(c|Δt|) at their common level, i.e.
+  ≲ 2/c jumps per step across it.
+
+**Tested** (`test/test_model_kv.jl`, 20 000 particles uniform in a 1000-m
+column of 30 stretched levels, 2 days, Δt = 1800 s): the distribution stays
+uniform. χ² of 20 equal-volume bins (19 degrees of freedom; 99.9 % quantile
+43.8):
+
+| Kv profile | χ² |
+|---|---|
+| mixed layer 0.05 m²/s over 20 m, thermocline to 10⁻⁵ at 40 m, spike of 1.5 at 8 m | 17.2 |
+| alternating 10⁻² / 10⁻⁴ every 7 m | 13.3 |
+| convection: 10 m²/s down to 600 m, 10⁻⁵ below | 13.3 |
+| moderate, 2·10⁻³ + 5·10⁻³ e^{−z/100} | 19.9 |
+| mixed layer deepening from 20 m to 300 m between two records | 16.1 |
+| partial bottom cell | passes |
+
+Further tests:
+- **Constant Kv on uniform levels:** the variance of the cell displacement is
+  2Kt/e3² (within 5 %).
+- **Convective event:** particles released at 0.5 m fill the convective
+  layer uniformly in one step when it forms a single block (c = 25), and
+  within 8 steps (4 h) with c = 1.
+- **Reproducibility:** results are identical on the serial device, and in
+  `enoch advect` from files.
+- **Restrictions:** backward runs and 2-d mode are refused.
+
+**Measured on MED12** (`validation/uniformity_med12`, `cgrid_flux`, 5 days):
+- **Real `voavt`, Kh = 0** (2·10⁶ particles): the distribution stays uniform.
+  Whole core 1.000 ± 0.002, bottom cells 1.004, index of dispersion 0.981
+  (0.980 at day 0); 17 particles lost.
+- **Cost:** stepping 73.5 s instead of 33.8 s without Kv. Each step rescans
+  the column partition from the surface.
+- **Synthetic convection** (Kv = 10 m²/s above 800 m in the South Adriatic
+  Pit, 10⁶ particles): the distribution stays uniform (dispersion 1.018,
+  1.012 at day 0).
+  - The particles starting in the top 50 m are spread uniformly over the
+    0–820 m layer within one day (depth percentiles 10/50/90 =
+    82/388/736 m; uniform: 82/410/738 m). None goes below 900 m.
+
+**Horizontal diffusion on z-level grids is not well-mixed near the bottom**
+(this predates `kv_source = "model"`). A horizontal step that ends in a land
+cell at the particle's depth (a bathymetry step) is handled by the bottom
+rule:
+- `reflect` lifts the particle into the shallower column. With Kh = 10 m²/s
+  on MED12, the bottom cells lose 16 % in 5 days, and the index of
+  dispersion grows to 1.73.
+- `lost` loses it: 9 % of the particles in 5 days.
+
+A reflection on the land faces at the particle's depth is needed.
 
 ## Boundary behaviour (applied after each complete step)
 

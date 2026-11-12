@@ -1,0 +1,11 @@
+# 0013 — Vertical diffusivity from the model, well-mixed treatment (INSTRUCT11, Part B)
+
+Date: 2026-11-12.
+
+| Decision | Rationale | Status |
+|---|---|---|
+| `[diffusion] kv_source = "model"`: Kv from `kv_var` (default `voavt`) in the w_files, linear in time; NEMO curvilinear grids, forward runs only (explicit errors otherwise); `kv_source = "constant"` stays the default | Needed for deep-water connectivity in the Adriatic (MED12) | approved principle (INSTRUCT11) |
+| Vertical diffusion as the Lagrangian counterpart of NEMO's finite-volume operator: jumps between neighbouring T cells at the rates K_k/(e3w_k e3t_k), uniform position in the cell reached; a particle that does not jump keeps its depth | Exact well-mixed condition (detailed balance with the cell volumes), no interpolation of K, no drift term; the cell probabilities obey the model's own diffusion equation | proposed (reformulation) |
+| Not the continuous Visser walk in a piecewise-linear K with sub-steps (INSTRUCT11 proposal) | With the model profiles (Kv from 10 to 10⁻⁵ m²/s between two W levels at the base of a convective layer) it accumulated particles below the layer (density × 7, χ² = 85 626 for 19 dof) unless steps h ≲ K/K′² (millions of sub-steps); sharp alternations of K also failed (χ² = 104) | measured (report-INSTRUCT11) |
+| Well-mixed treatment: greedy partition of each column (from the surface) into blocks of cells with mixing time τ = L Σ e3w/K ≤ c\|Δt\| (`kv_mixing_ratio`, default c = 1); uniform redistribution within a block at every step; jumps between blocks at K_edge/(e3w_edge L_block) | Instantaneous mixing where the model mixes within a time step (timing error ≤ c\|Δt\|); keeps the number of jumps per step bounded (≲ 2/c across a level that could not be merged); no threshold on Kv (thin spikes handled by their mixing time) | approved principle (well-mixed treatment, INSTRUCT11); definition proposed |
+| Kv acts in the T column of the particle (no horizontal interpolation); surface and sea-floor Kv not used (no flux); e3w_0 of the mesh_mask (or the mean of the two e3t_0) | Kv is a property of the model column and of its W levels; the well-mixed condition holds column by column | proposed |

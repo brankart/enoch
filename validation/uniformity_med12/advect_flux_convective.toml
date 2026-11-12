@@ -1,0 +1,44 @@
+# Seeding "pit" with the synthetic convective Kv of make_convective_kv.jl
+# (voavt = 10 m²/s above 800 m in the South Adriatic Pit), member 001, 5 days,
+# daily output. Interpolation "cgrid_flux"; Kh = 0; coast lost.
+
+[input]
+grid_file = "data/mesh_mask_MED12_v75_full.nc"
+grid_type = "curvilinear"
+u_files = "output/data_convective/{member}ENS04_5d_19790627_19790706_gridU_.nc"
+v_files = "output/data_convective/{member}ENS04_5d_19790627_19790706_gridV_.nc"
+w_files = "output/data_convective/{member}ENS04_5d_19790627_19790706_gridW_.nc"
+u_var = "vozocrtx"
+v_var = "vomecrty"
+w_var = "vovecrtz"
+time_var = "time_counter"
+load = "all"
+
+[ensemble]
+members = [1]
+member_digits = 3
+
+[particles]
+labels = ["pit"]
+files = "output/particles_{label}.nc"
+
+[advection]
+timestepper = "rk4"
+interpolation = "cgrid_flux"
+timestep_s = 1800.0
+duration_s = 432000.0      # 5 days
+start_time_s = 933336000.0
+
+[boundaries]
+coast = "lost"
+surface = "auto"           # reflect with vertical diffusion
+bottom = "lost"
+
+[output]
+directory = "output/flux_convective"
+output_interval_s = 86400.0
+overwrite = true
+
+[diffusion]
+kv_source = "model"        # voavt of the W files (INSTRUCT11, Part B)
+kh_m2_s = 0.0

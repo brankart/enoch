@@ -17,6 +17,7 @@ using Enoch
     include("test_curvilinear.jl")
     include("test_croco.jl")
     include("test_nemo_flux.jl")
+    include("test_model_kv.jl")
     include("test_devices.jl")
     include("test_connectivity.jl")
 end

@@ -127,6 +127,12 @@ const ADVECT_SCHEMA = ParameterSchema(
         p -> occursin(r"^[A-Za-z0-9_.-]+$", p["output"]["prefix"]) ? nothing :
              "[output] prefix may only contain letters, digits, '_', '.', '-'",
         check_time_tags,
+        p -> p["diffusion"]["kv_source"] == "model" && p["diffusion"]["kv_m2_s"] != 0 ?
+             "[diffusion] kv_m2_s must be 0 with kv_source = \"model\" (Kv is read from the w_files)" : nothing,
+        p -> p["diffusion"]["kv_source"] == "model" && p["input"]["grid_type"] != "curvilinear" ?
+             "[diffusion] kv_source = \"model\" is implemented for NEMO curvilinear grids only" : nothing,
+        p -> p["diffusion"]["kv_source"] == "model" && p["advection"]["direction"] != "forward" ?
+             "[diffusion] kv_source = \"model\" is implemented for forward runs only" : nothing,
     ],
 )
 
@@ -216,6 +222,34 @@ function member_velocity(params, grid, member)
         velocity = GriddedVelocity(grid, sources...; nslots, interpolation, eltype, prefetch)
     end
     return velocity, origins[1]
+end
+
+"""
+    member_diffusivity(params, grid, member) -> ModelDiffusivity or nothing
+
+Kv records of one member (`[diffusion] kv_source = "model"`): variable
+`kv_var` of the w_files, with the same time records as the velocity.
+"""
+function member_diffusivity(params, grid, member)
+    dif, inp = params["diffusion"], params["input"]
+    dif["kv_source"] == "model" || return nothing
+    grid isa CurvilinearCGrid ||
+        throw(ArgumentError("kv_source = \"model\" is implemented for NEMO curvilinear grids only"))
+    files = run_files(params, inp["w_files"], member)
+    source = NetCDFRecords(files, dif["kv_var"]; time_var = inp["time_var"])
+    w = NetCDFRecords(files, inp["w_var"]; time_var = inp["time_var"])
+    record_times(source) == record_times(w) ||
+        throw(ArgumentError("$(dif["kv_var"]) and $(inp["w_var"]) of member $member have different time records"))
+    times = record_times(source)
+    eltype, prefetch = storage_type(inp), uses_prefetch(inp)
+    inp["load"] == "all" && (source = load_all_records(source; eltype))
+    nslots = required_slots(times, params["advection"]["timestep_s"]) + prefetch
+    e3t, _, _ = read_vertical_scale_factors(inp["grid_file"])
+    e3w = NCDataset(inp["grid_file"]) do ds
+        haskey(ds, "e3w_0") ? Float64.(ds["e3w_0"].var[:, :, :, 1]) : nothing
+    end
+    return ModelDiffusivity(grid, source, e3t, e3w; kh_m2_s = dif["kh_m2_s"], mixing_ratio = dif["kv_mixing_ratio"],
+                            nslots, eltype, prefetch)
 end
 
 """
@@ -389,7 +423,8 @@ function advect_units(params, units, nparts, device, verbose)
     every, nobs, max_age_s = output_layout(params)
     grid = run_grid(params)
     bc = boundary_conditions(params["boundaries"])
-    if params["diffusion"]["kv_m2_s"] > 0 && params["boundaries"]["surface"] == "clamp"
+    if (params["diffusion"]["kv_m2_s"] > 0 || params["diffusion"]["kv_source"] == "model") &&
+       params["boundaries"]["surface"] == "clamp"
         @warn "vertical diffusion with surface = \"clamp\": particles accumulate at the surface " *
               "(the well-mixed condition requires surface = \"reflect\")"
     end
@@ -404,6 +439,7 @@ function advect_units(params, units, nparts, device, verbose)
         prepare_s = @elapsed begin
             velocity, origin = member_velocity(params, grid, member)
             tracers = member_tracers(params, grid, member, origin)
+            diffusivity = member_diffusivity(params, grid, member)
         end
         verbose && (println("member $member: input fields prepared in $(seconds_string(prepare_s)) ",
                             "(load = \"$(inp["load"])\", storage = \"$(inp["storage"])\", background reading ",
@@ -474,7 +510,7 @@ function advect_units(params, units, nparts, device, verbose)
                         advect!(particles, velocity, grid; advection_kwargs(adv)...,
                                 start_time_s = adv["start_time_s"] + n_first * dt,
                                 duration_s = (n_last - n_first) * adv["timestep_s"], boundaries = bc,
-                                diffusion = random_walk(params["diffusion"], member, label),
+                                diffusion = random_walk(params["diffusion"], member, label; diffusivity),
                                 callback = output, device, sync_at = has_output, max_age_s,
                                 step_offset = n_first)
                 finally
@@ -495,6 +531,7 @@ function advect_units(params, units, nparts, device, verbose)
         finally
             close_files(velocity)
             close_files(tracers)
+            diffusivity === nothing || close_files(diffusivity)
         end
     end
     return paths
