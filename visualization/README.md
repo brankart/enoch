@@ -165,6 +165,80 @@ delay bins of 5 days, read from the external drive):
 - 200-frame release animation at model-cell resolution: 77 s (11 MB GIF);
 - 36-frame delay animation with 3 × 3 blocks: 10 s.
 
+## Connectivity at chosen locations (curves)
+
+```sh
+# locations.txt: one location per line, "name lon lat" (or "name, lon, lat"); '#' comments
+#   Reunion Island  55.53 -21.12
+#   Mauritius       57.55 -20.25
+# Over source time: reached within 60 days, sources of 30 days, 3 x 3 blocks
+python -m enoch_viz.connectivity_series work/connectivity --locations locations.txt \
+    --delay 60 --window 30 --block 3 -o "within60_{name}.png"
+# Over delay, for a source window of 30 days centred on 1 Jan 2018
+python -m enoch_viz.connectivity_series work/connectivity --locations locations.txt \
+    --mode delay --release-time 2018-01-01 --window 30 --block 3 -o "delay_{name}.png"
+# Both: the source-time curve, with the delay curves of three source times
+python -m enoch_viz.connectivity_series work/connectivity --locations locations.txt \
+    --mode both --delay 60 --release-time 2017-10-01 2018-01-01 2018-04-01 \
+    --window 30 --block 3 -o "both_{name}.png"
+```
+
+One PNG per location (`{name}` in `-o` is replaced by the location name). The
+quantity, source window, completeness rule and ensemble statistics are those of
+the connectivity maps above (fraction of the released particles, log scale).
+
+- **Destination of a location:** the nearest destination block (of
+  `--block` × `--block` model cells) with ocean cells, by great-circle
+  distance to the block centre, within `--max-distance` (default 1.5 × the
+  local block width; otherwise an error).
+  - First arrivals in different blocks cannot be added (a particle may reach
+    both), so a location is one block. For an island wider than a block
+    (e.g. Reunion with 1 × 1 cells), it is one coastal block, not the whole
+    island; a larger `--block` covers more of it.
+  - The figure shows the location (+) and the block (outline) on a small map
+    (land light grey, coastline black), with the distance; the command also
+    prints them.
+- **Modes (abscissa):**
+  - `release` (default): C as a function of the source time (window centre)
+    at a fixed delay D;
+  - `delay`: C as a function of the delay for one source window. Delays that
+    not all particles of the window reached are not drawn (the curve stops);
+  - `both`: the `release` curve (solid) with the delay curves (dashed) of
+    1–6 source times, drawn at the date source time + delay; each starts
+    at its source time, marked by circles on the solid curves, and equals
+    the solid curve there at delay D.
+- **Members:** one curve per member (categorical colours in fixed order, up
+  to 8; thin grey lines above), plus the ensemble statistic in black
+  (`--stat`, default mean; `none` to omit it).
+- **Zeros:** not drawn on the log scale (gaps); an isolated positive value
+  between zeros is drawn as a dot.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `paths` | `.` | connectivity files, or directories holding them |
+| `--locations` | (required) | text file of the locations |
+| `--mode` | `release` | `release`, `delay` or `both` |
+| `--delay` | largest delay of the file | `release` / `both`: delay D [days] (end of a delay bin) |
+| `--release-time` | all release bins with complete data (`delay`) | `delay`: one source time; `both`: 1 to 6 (required) |
+| `--window` | one release bin | source window [days], centred, multiple of the release bin width |
+| `--period FIRST LAST` | all with complete data | `release` / `both`: source times drawn |
+| `--delays D0 D1` | all | `delay` / `both`: delays drawn [days] |
+| `--block` | smallest of the file | destination block size |
+| `--quantity` | `first_arrival` | `first_arrival` or `occupancy` |
+| `--members` | all found | members drawn |
+| `--stat` | `mean` | `none`, `mean`, `median`, `min`, `max`, `pooled` |
+| `--label` | the label of the files | label of the particles |
+| `--max-distance` | 1.5 × local block width | largest location–block distance [km] |
+| `--ylim YMIN YMAX` | positive values drawn | ordinate range |
+| `--map-size` | 4 | width of the location map [°] |
+| `--dpi`, `--title` | 110, location · label · block | resolution, title |
+| `-o` | `connectivity_{name}.png` | output pattern (`.png`) |
+
+Each stored (delay, release) map is read once for all locations. Measured on
+the SWIO Tromelin files (3 members, 4 locations), with 3 × 3 blocks: 2.5 s for `release` at
+60 days, 4 s for `both` up to 180 days; with 1 × 1 cells up to 180 days
+(every map read): 21 s and 0.75 GB.
+
 ## Tests
 
 ```sh
