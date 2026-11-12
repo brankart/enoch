@@ -208,8 +208,13 @@ function member_velocity(params, grid, member)
     eltype, prefetch = storage_type(inp), uses_prefetch(inp)
     inp["load"] == "all" && (sources = map(s -> load_all_records(s; eltype), sources))
     nslots = required_slots(times, params["advection"]["timestep_s"]) + prefetch
-    velocity = GriddedVelocity(grid, sources...; nslots,
-                               interpolation = params["advection"]["interpolation"], eltype, prefetch)
+    interpolation = params["advection"]["interpolation"]
+    if interpolation == "cgrid_flux" && grid isa CurvilinearCGrid
+        e3t, e3u, e3v = read_vertical_scale_factors(inp["grid_file"])
+        velocity = NemoFluxVelocity(grid, sources...; e3t, e3u, e3v, nslots, eltype, prefetch)
+    else
+        velocity = GriddedVelocity(grid, sources...; nslots, interpolation, eltype, prefetch)
+    end
     return velocity, origins[1]
 end
 

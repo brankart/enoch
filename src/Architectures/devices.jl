@@ -65,7 +65,7 @@ map_arrays(f, x::Union{Tuple, NamedTuple}) = map(y -> map_arrays(f, y), x)
 map_arrays(f, x) = x                     # numbers, Bool, nothing, Val, singletons, ...
 
 const DEVICE_STRUCTS = Union{RegularLonLatCGrid, CurvilinearCGrid, GridLocator, CrocoGrid,
-                             GriddedVelocity, CrocoVelocity, CrocoFluxVelocity}
+                             GriddedVelocity, CrocoVelocity, CrocoFluxVelocity, NemoFluxVelocity}
 
 map_arrays(f, x::DEVICE_STRUCTS) =
     Base.typename(typeof(x)).wrapper(map(k -> map_arrays(f, getfield(x, k)), fieldnames(typeof(x)))...)
@@ -144,6 +144,9 @@ kernel_velocity(v::CrocoVelocity, grid) =
 kernel_velocity(v::CrocoFluxVelocity, grid) =
     CrocoFluxVelocity(grid, kernel_view(v.u), kernel_view(v.v), kernel_view(v.w), kernel_view(v.volume),
                       kernel_view(v.zeta))
+kernel_velocity(v::NemoFluxVelocity, grid) =
+    NemoFluxVelocity(grid, kernel_view(v.u), kernel_view(v.v), kernel_view(v.w), kernel_view(v.volume),
+                     kernel_view(v.zw), kernel_view(v.nwet))
 kernel_velocity(v::AnalyticVelocity, grid) = v
 
 # ---------------------------------------------------------------------------

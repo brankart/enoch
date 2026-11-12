@@ -5,8 +5,9 @@
 #   w from W levels, with w = 0 at the bottom face (depth_bottom_m).
 # Land values are used as stored (0 in NEMO output), so velocities decrease
 # linearly to 0 towards land points. This scheme is not flux-consistent;
-# the flux-preserving scheme "cgrid_flux" exists for CROCO grids
-# (src/Fields/croco_flux_velocity.jl).
+# the flux-preserving scheme "cgrid_flux" exists for CROCO and NEMO
+# curvilinear grids (src/Fields/croco_flux_velocity.jl,
+# src/Fields/nemo_flux_velocity.jl).
 #
 # To add a scheme: define `struct MyScheme end`, a method
 # `interpolation_scheme(::Val{:myscheme}) = MyScheme()` and
@@ -17,7 +18,8 @@ struct LinearInterpolation end
 interpolation_scheme(name::AbstractString) = interpolation_scheme(Val(Symbol(name)))
 interpolation_scheme(::Val{:linear}) = LinearInterpolation()
 interpolation_scheme(::Val{:cgrid_flux}) =
-    throw(ArgumentError("interpolation \"cgrid_flux\" is implemented for CROCO grids only (src/Fields/croco_flux_velocity.jl)"))
+    throw(ArgumentError("interpolation \"cgrid_flux\" is implemented for CROCO and NEMO curvilinear grids only " *
+                        "(src/Fields/croco_flux_velocity.jl, src/Fields/nemo_flux_velocity.jl)"))
 interpolation_scheme(::Val{S}) where {S} =
     throw(ArgumentError("unknown interpolation scheme '$S'"))
 

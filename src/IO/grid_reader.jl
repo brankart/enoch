@@ -85,6 +85,22 @@ function read_curvilinear_grid(path; earth_radius_m = DEFAULT_EARTH_RADIUS_M)
 end
 
 """
+    read_vertical_scale_factors(path) -> (e3t, e3u, e3v)
+
+Vertical scale factors `e3t_0`, `e3u_0`, `e3v_0` (nx, ny, nz) [m] of a NEMO
+mesh_mask (partial bottom cells), needed by the flux-preserving scheme.
+"""
+function read_vertical_scale_factors(path)
+    NCDataset(path) do ds
+        for name in ("e3t_0", "e3u_0", "e3v_0")
+            haskey(ds, name) ||
+                throw(ArgumentError("$path: variable '$name' not found (needed by interpolation = \"cgrid_flux\")"))
+        end
+        return Tuple(Float64.(ds[name].var[:, :, :, 1]) for name in ("e3t_0", "e3u_0", "e3v_0"))
+    end
+end
+
+"""
     read_croco_grid(grid_file, vertical_file; earth_radius_m)
 
 CROCO grid: lon_rho, lat_rho, pm, pn, mask_rho, h from `grid_file`;

@@ -1,0 +1,40 @@
+# Advection of the uniform seeding, member 001, 5 days between the two record
+# centres, daily output. Interpolation "cgrid_flux"; no diffusion; coast lost
+# (counts the numerical crossings of the coast).
+
+[input]
+grid_file = "data/mesh_mask_MED12_v75_full.nc"
+grid_type = "curvilinear"
+u_files = "data/{member}ENS04_5d_19790627_19790706_gridU_.nc"
+v_files = "data/{member}ENS04_5d_19790627_19790706_gridV_.nc"
+w_files = "data/{member}ENS04_5d_19790627_19790706_gridW_.nc"
+u_var = "vozocrtx"
+v_var = "vomecrty"
+w_var = "vovecrtz"
+time_var = "time_counter"
+load = "all"
+
+[ensemble]
+members = [1]
+member_digits = 3
+
+[particles]
+labels = ["adriatic"]
+files = "output/particles_{label}.nc"
+
+[advection]
+timestepper = "rk4"
+interpolation = "cgrid_flux"
+timestep_s = 1800.0
+duration_s = 432000.0      # 5 days
+start_time_s = 933336000.0
+
+[boundaries]
+coast = "lost"
+surface = "auto"           # clamp without vertical diffusion
+bottom = "lost"
+
+[output]
+directory = "output/flux"
+output_interval_s = 86400.0
+overwrite = true

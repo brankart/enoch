@@ -275,7 +275,8 @@ overwrite = true
   - With `0`, every particle is followed until the end of the run.
   - With progressive releases, set it: each part of the particles then runs
     only over its own release period plus the tracking duration.
-- **Interpolation:** `"cgrid_flux"` works on CROCO grids only. It conserves
+- **Interpolation:** `"cgrid_flux"` works on CROCO and NEMO curvilinear
+  grids (NEMO: the mesh_mask must hold `e3t_0`, `e3u_0`, `e3v_0`). It conserves
   volume, but trajectories are less smooth (see
   [numerics.md](numerics.md)).
 - **2-D mode:** `mode = "2d"` doesn't allow vertical diffusion
@@ -343,7 +344,7 @@ same time origin as the velocity files.
 | `start_time_s` | real | `0.0` | s |  | start time, in seconds since the time origin of the fields |
 | `direction` | string | `"forward"` |  | `"forward"`, `"backward"` | advection forward or backward in time |
 | `mode` | string | `"3d"` |  | `"3d"`, `"2d"` | 3d: use w; 2d: horizontal advection at constant depth |
-| `interpolation` | string | `"linear"` |  | `"linear"`, `"cgrid_flux"` | spatial interpolation of the velocity: linear (each component from its own C-grid points), or cgrid_flux (flux-preserving C-grid scheme; CROCO grids only) |
+| `interpolation` | string | `"linear"` |  | `"linear"`, `"cgrid_flux"` | spatial interpolation of the velocity: linear (each component from its own C-grid points), or cgrid_flux (flux-preserving C-grid scheme; CROCO and NEMO curvilinear grids) |
 | `tracking_duration_s` | real | `0.0` | s | 0 to 1.0e12 | tracking duration of every particle from its release (multiple of output_interval_s; the particle is then 'completed'); 0 = until the end of the run |
 
 **`[boundaries]`**
@@ -630,7 +631,7 @@ trajectories (equations in [test_cases.md](test_cases.md)).
 | `start_time_s` | real | `0.0` | s |  | start time, in seconds since the time origin of the fields |
 | `direction` | string | `"forward"` |  | `"forward"`, `"backward"` | advection forward or backward in time |
 | `mode` | string | `"3d"` |  | `"3d"`, `"2d"` | 3d: use w; 2d: horizontal advection at constant depth |
-| `interpolation` | string | `"linear"` |  | `"linear"`, `"cgrid_flux"` | spatial interpolation of the velocity: linear (each component from its own C-grid points), or cgrid_flux (flux-preserving C-grid scheme; CROCO grids only) |
+| `interpolation` | string | `"linear"` |  | `"linear"`, `"cgrid_flux"` | spatial interpolation of the velocity: linear (each component from its own C-grid points), or cgrid_flux (flux-preserving C-grid scheme; CROCO and NEMO curvilinear grids) |
 
 **`[boundaries]`**
 

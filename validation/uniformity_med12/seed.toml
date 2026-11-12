@@ -1,0 +1,21 @@
+# Uniform seeding over the whole water column of a circular area in the
+# central Adriatic (MED12). Run from validation/uniformity_med12 with the
+# link `data` to the MED12 files (as in examples/nemo_med12).
+
+[seeding]
+method = "uniform"
+label = "adriatic"
+output_file = "output/particles_{label}.nc"
+time_origin = "1949-12-01 00:00:00"   # time origin of the MED12 files
+grid_file = "data/mesh_mask_MED12_v75_full.nc"
+grid_type = "curvilinear"
+rng_seed = 1
+
+[uniform]
+center_lon_deg = [15.5]
+center_lat_deg = [43.0]
+radius_km = [300.0]                           # core of 120 km: margin 180 km for 5 days
+depth_min_m = 0.0
+depth_max_m = 10000.0                         # whole water column
+particles_per_center = 2000000
+release_times_s = [933336000.0]               # first record centre

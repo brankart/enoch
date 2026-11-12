@@ -17,6 +17,7 @@ examples/**/work/
 visualization/**/__pycache__/
 examples/nemo_med12/data
 examples/croco_swio/data
+validation/uniformity_med12/data
 
 # Manifests resolved on other machines or Julia versions (the committed one is
 # Manifest-v1.13.toml, used only by Julia 1.13)

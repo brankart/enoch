@@ -15,7 +15,7 @@ const ADVECTION_SPECS = [
                   description = "3d: use w; 2d: horizontal advection at constant depth"),
     ParameterSpec("interpolation", String, "linear"; allowed = ["linear", "cgrid_flux"],
                   description = "spatial interpolation of the velocity: linear (each component from its own " *
-                                "C-grid points), or cgrid_flux (flux-preserving C-grid scheme; CROCO grids only)"),
+                                "C-grid points), or cgrid_flux (flux-preserving C-grid scheme; CROCO and NEMO curvilinear grids)"),
 ]
 
 const BOUNDARY_SPECS = [

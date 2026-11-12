@@ -43,8 +43,8 @@ function advect!(particles::Particles, velocity, grid::CGrid;
                  diffusion = nothing, callback = nothing, device = nothing, sync_every = 1,
                  sync_at = nothing, max_age_s = Inf, step_offset = 0)
     timestep_s > 0 || throw(ArgumentError("timestep_s must be positive"))
-    grid isa CurvilinearCGrid && !(velocity isa GriddedVelocity) &&
-        throw(ArgumentError("curvilinear grids need a GriddedVelocity (analytic velocities are lon-lat)"))
+    grid isa CurvilinearCGrid && !(velocity isa Union{GriddedVelocity, NemoFluxVelocity}) &&
+        throw(ArgumentError("curvilinear grids need a GriddedVelocity or a NemoFluxVelocity (analytic velocities are lon-lat)"))
     grid isa CrocoGrid && !(velocity isa Union{CrocoVelocity, CrocoFluxVelocity}) &&
         throw(ArgumentError("CROCO grids need a CrocoVelocity or a CrocoFluxVelocity"))
     duration_s >= 0 || throw(ArgumentError("duration_s must be ≥ 0"))

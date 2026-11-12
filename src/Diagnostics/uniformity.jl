@@ -1,4 +1,4 @@
-# Uniformity diagnostic (validation of the advection scheme, CROCO grids).
+# Uniformity diagnostic (validation of the advection scheme, CROCO and NEMO grids).
 #
 # Particles seeded uniformly per unit volume of water (seeding "uniform"
 # with depth_reference = "free_surface") must stay uniform in an
@@ -51,6 +51,22 @@ function particle_cell(g::CrocoGrid, zeta, lon, lat, depth, t)
     i, j, _ = tcell_index(g, ξ, η, 0.0)
     (1 <= i <= g.nx && 1 <= j <= g.ny && g.tmask[i, j, 1] == 1) || return 0, 0, 0, NaN
     κ = kappa_of_z(g, -depth, bathymetry(g, ξ, η), free_surface(g, zeta, ξ, η, t))
+    return i, j, clamp(floor(Int, κ) + 1, 1, g.nz), κ
+end
+
+"""
+    particle_cell(grid::CurvilinearCGrid, velocity::NemoFluxVelocity, lon, lat, depth) -> (i, j, k, κ)
+
+Cell of a particle on a NEMO grid with the vertical coordinate of the
+flux-preserving scheme (i = 0 outside the grid or on land); volumes:
+`velocity.volume` (e1t e2t e3t_0).
+"""
+function particle_cell(g::CurvilinearCGrid, vel::NemoFluxVelocity, lon, lat, depth)
+    (isfinite(lon) && isfinite(lat) && isfinite(depth)) || return 0, 0, 0, NaN
+    ξ, η = grid_state(g, lon, lat)
+    i, j, _ = tcell_index(g, ξ, η, 0.0)
+    (1 <= i <= g.nx && 1 <= j <= g.ny && g.tmask[i, j, 1] == 1) || return 0, 0, 0, NaN
+    κ = nemo_kappa(vel, ξ, η, depth)
     return i, j, clamp(floor(Int, κ) + 1, 1, g.nz), κ
 end
 

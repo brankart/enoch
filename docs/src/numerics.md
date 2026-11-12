@@ -130,7 +130,7 @@ Each component is interpolated from its own C-grid points:
 This scheme is not flux-consistent with the C-grid (unlike Parcels' C-grid
 scheme, Delandmeter & van Sebille 2019, GMD 12, 3571–3584): the interpolated
 velocity is not exactly non-divergent and its normal component at a coast is
-not exactly 0. On CROCO grids, `cgrid_flux` (below) is.
+not exactly 0. On CROCO and NEMO curvilinear grids, `cgrid_flux` (below) is.
 
 ### Measured: uniformity and coastal losses (SWIO, `validation/uniformity_swio`)
 
@@ -154,7 +154,7 @@ relative to the free surface) were advected for 5 days with member 1
 These results motivate a flux-preserving scheme and a reflecting coast; see
 the validation README for the tables.
 
-## Velocity interpolation: scheme `cgrid_flux` (CROCO grids; `src/Fields/croco_flux_velocity.jl`)
+## Velocity interpolation: scheme `cgrid_flux` (CROCO and NEMO grids; `src/Fields/croco_flux_velocity.jl`, `src/Fields/nemo_flux_velocity.jl`)
 
 Flux-preserving C-grid scheme, after Parcels v2 (Delandmeter & van Sebille
 2019), in the index space (ξ, η, κ) of the advection.
@@ -232,8 +232,61 @@ high order across faces. Measured on SWIO (`examples/croco_swio/checks.jl`,
   - `linear` gives smoother individual trajectories.
   - A smaller time step reduces the error of `cgrid_flux`.
 
-**Not yet implemented** for NEMO z-level or regular grids: they need a
-vertical index coordinate with partial bottom cells.
+### NEMO curvilinear z-level grids (`src/Fields/nemo_flux_velocity.jl`, INSTRUCT11)
+
+The same scheme with NEMO's discrete definitions (those of its continuity
+equation), in the index space (ξ, η, κ) with κ = 0 at the surface,
+increasing downward:
+
+    U = u · e2u · e3u_0 · umask
+    V = v · e1v · e3v_0 · vmask
+    W = w · e1t · e2t · tmask       (top face of cell k; w upward)
+    J = e1t · e2t · e3t_0 · tmask
+
+    dκ/dt = −[(1 − c) W_top + c W_bottom] / J
+
+- **Partial bottom cells:** through `e3t_0`, `e3u_0`, `e3v_0` of the
+  mesh_mask (`e3u_0` is the smaller `e3t_0` of the two neighbours in MED12).
+- **Bottom:** W = 0 below the deepest wet cell (tmask), so no flux through
+  the sea floor.
+- **Surface and rivers:** the model W is kept as read. On the MED12 5-day
+  means the continuity residual is 3·10⁻⁸ of the face fluxes (median),
+  except 3251 surface cells (0.13 %) of river runoff, which are volume
+  sources (≈ 3.4 m³/s per coastal cell, 1323 m³/s at the Po mouth): these
+  cells are physically divergent, and particles cannot enter them.
+- **Fixed volumes:** continuity holds with the fixed `e3*_0`, as with a
+  linear free surface (no time-varying e3 in the files).
+- **Vertical coordinate:** in each column the cell faces are at the
+  cumulated `e3t_0` (0, e3t(1), e3t(1) + e3t(2), ...), and the depth is
+  linear in κ within a cell. A distribution uniform per unit volume then
+  has the density J in index space, the invariant density of the scheme,
+  and the bottom face is the column bottom used by the boundaries
+  (Σ tmask e3t_0).
+  - These face depths differ from `gdepw_1d` by at most 0.19 m on MED12:
+    NEMO's `e3t_1d` are not exact differences of `gdepw_1d`.
+  - The column is that of the T cell holding the particle. κ is continuous
+    across columns; the depth jumps only in partial bottom cells.
+  - Below the bottom (and above the surface) the map is extrapolated in the
+    deepest wet (first) cell, so it is one to one; such particles are then
+    handled by the boundary conditions.
+- **Not included:** regular lon-lat grids (an explicit error).
+
+**Measured on MED12** (`validation/uniformity_med12`, 2·10⁶ particles
+seeded uniformly in volume within 300 km of 15.5°E 43°N, member 001, 5 days,
+RK4 dt = 1800 s, no diffusion, coast lost), on the core (120 km):
+
+| Day 5 | `linear` | `cgrid_flux` |
+|---|---|---|
+| Σn/Σλ, bottom cells (away from the coast) | 0.896 ± 0.007 | 1.004 ± 0.008 |
+| Σn/Σλ, cells next to the coast | 0.964 ± 0.007 | 1.013 ± 0.007 (1.008 at day 0) |
+| Σn/Σλ, whole core | 0.985 ± 0.002 | 1.000 ± 0.002 |
+| Index of dispersion (0.980 at day 0) | 1.071 | 0.995 |
+| Particles lost (of 2·10⁶) | 19 078 bottom, 1 831 coast | 11 bottom, 2 coast |
+| Stepping time (8 threads) | 44.8 s | 33.8 s |
+
+The `linear` scheme loses 0.7–2.2 % of the particles through the bottom in
+5 days (w ≠ 0 interpolated across bathymetry steps and partial cells) and
+2.2 % of those starting next to the coast.
 
 ## Tracer interpolation: scheme `masked_linear` (`src/Interpolation/masked.jl`)
 
@@ -349,8 +402,9 @@ for the coast with `reflect`, which follows the path of the step).
     most 4 times. If it still enters land, the particle stays at its start
     position for this step.
 - **When:** after the deterministic step, then after the diffusion
-  increment, each from an ocean position. On CROCO grids the depth is then
-  computed at the reflected position (κ is kept).
+  increment, each from an ocean position. On CROCO grids, and with
+  `cgrid_flux` on NEMO grids, the depth is then computed at the reflected
+  position (κ is kept).
 - **Unchanged away from the coast:** a displacement that crosses no land face
   is unchanged, so results there are bit-identical to `coast = "lost"`.
 - **Approximations:**
