@@ -180,3 +180,47 @@ function describe_parameters(io::IO, schema)
 end
 
 describe_parameters(schema) = describe_parameters(stdout, schema)
+
+const PARAMETER_TYPE_NAMES = Dict{Type, String}(Float64 => "real", Int => "integer", Bool => "boolean",
+                                                String => "string", Vector{Float64} => "list of reals",
+                                                Vector{Int} => "list of integers",
+                                                Vector{String} => "list of strings")
+
+"""
+    parameter_reference_markdown(io, schema)
+
+Write the parameters of `schema` as Markdown tables, one per section
+(parameter, type, default, units, allowed values or bounds, description).
+Used for docs/src/parameter_files.md (kept identical by a test).
+"""
+function parameter_reference_markdown(io::IO, schema)
+    schema = parameter_schema(schema)
+    escape(s) = replace(s, "|" => "\\|", "*" => "\\*", "<" => "&lt;", ">" => "&gt;")
+    number(x) = isinteger(x) && abs(x) < 1e7 ? string(Int(x)) : string(x)
+    function toml_value(v)
+        buffer = IOBuffer()
+        TOML.print(buffer, Dict("x" => v))
+        return strip(replace(String(take!(buffer)), r"^x = " => ""))
+    end
+    function admissible(spec)
+        spec.allowed === nothing || return join(("`$(toml_value(a))`" for a in spec.allowed), ", ")
+        spec.bounds === nothing && return ""
+        lo, hi = spec.bounds
+        hi >= 9e18 && return "≥ $(number(lo))"
+        return "$(number(lo)) to $(number(hi))"
+    end
+    for (k, (section, specs)) in enumerate(schema.sections)
+        k > 1 && println(io)
+        println(io, "**`[", section, "]`**")
+        println(io)
+        println(io, "| Parameter | Type | Default | Units | Allowed values or bounds | Description |")
+        println(io, "|---|---|---|---|---|---|")
+        for spec in specs
+            default = spec.default isa Required ? "**required**" : "`$(toml_value(spec.default))`"
+            units = isempty(spec.units) ? "" : spec.units
+            println(io, "| `", spec.name, "` | ", PARAMETER_TYPE_NAMES[spec.type], " | ", default, " | ",
+                    units, " | ", admissible(spec), " | ", escape(spec.description), " |")
+        end
+    end
+    return nothing
+end

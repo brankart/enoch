@@ -84,3 +84,15 @@ using Enoch: read_parameters, validate_parameters, describe_parameters, section_
         end
     end
 end
+
+@testset "parameter reference page is up to date" begin
+    # docs/src/parameter_files.md: generated tables = schemas (regenerate with
+    # `julia --project=. docs/generate_parameter_reference.jl`).
+    root = pkgdir(Enoch)
+    include(joinpath(root, "docs", "generate_parameter_reference.jl"))
+    page = read(joinpath(root, "docs", "src", "parameter_files.md"), String)
+    @test regenerate(page) == page
+    for name in Enoch.available_schemas()                  # every schema has its block
+        @test occursin("<!-- BEGIN GENERATED: $name -->", page)
+    end
+end

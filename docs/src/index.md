@@ -6,6 +6,8 @@ ensemble ocean simulations (NEMO, CROCO).
 Contents (to be extended with each implementation step):
 
 - [User parameters](parameters.md): parameter files, validation, extension.
+- [Parameter files: reference](parameter_files.md): structure of each `.toml`
+  file, every parameter with its default, units and allowed values.
 - [Seeding](seeding.md): particle seeding methods (Gaussian on the sphere, lists).
 - [Running an advection](running.md): members, labels, parallel execution,
   background reading, Float32 storage.

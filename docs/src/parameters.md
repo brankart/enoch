@@ -4,6 +4,8 @@ Every command reads one TOML file. Its content is described by a *parameter
 schema* (`src/Parameters/parameter_specs.jl`): ordered sections, and for each
 parameter its type, default, units, allowed values, bounds and description.
 
+- Reference of every parameter file (structure, all parameters, defaults,
+  constraints): [parameter_files.md](parameter_files.md).
 - Print a commented template with all defaults:
   `julia bin/enoch.jl params <schema>` (e.g. `vortex`).
 - Missing parameters take their defaults; missing *required* parameters,
