@@ -24,6 +24,10 @@ destination d, for one member:
 - quantity "occupancy": particles of bin b present in d at age D
   (occupancy(a, b, d) with delay_end(a) = D).
 
+One map (snapshot): give both ``--delay`` and ``--release-time`` and a
+``.png`` output (source window ``--window`` centred on the release bin
+closest to that time).
+
 Two animations:
 - ``--animate release`` (default): one frame per release bin, the source
   window centred on it, at a fixed delay D (default: the largest delay of the
@@ -298,7 +302,8 @@ class Frames:
 
 def compute_frames(paths=None, animate="release", delay=None, release_time=None, window=None, period=None,
                    delays=None, block=None, quantity="first_arrival", members=None, stat="mean", label=None):
-    """Fractions of every frame (see the module documentation)."""
+    """Fractions of every frame (see the module documentation). With both
+    `delay` and `release_time`: a single frame (snapshot)."""
     if animate not in ("release", "delay"):
         raise ValueError(f"animate must be 'release' or 'delay', got {animate}")
     if quantity not in QUANTITIES:
@@ -341,6 +346,9 @@ def compute_frames(paths=None, animate="release", delay=None, release_time=None,
     with xr.open_dataset(files[0], decode_times=False) as ds:
         released0 = ds["released"].values
 
+    snapshot = delay is not None and release_time is not None
+    if snapshot:
+        animate = "delay"
     if animate == "release":
         a = len(bins.delay_end) - 1 if delay is None else delay_index(bins, delay)
         ok = usable(bins, bins.delay_end[a]) & (released0 > 0)
@@ -354,7 +362,9 @@ def compute_frames(paths=None, animate="release", delay=None, release_time=None,
         dsel = [a]
     else:
         dsel = list(range(len(bins.delay_end)))
-        if delays is not None:
+        if snapshot:
+            dsel = [delay_index(bins, delay)]
+        elif delays is not None:
             d0, d1 = sorted(delays)
             dsel = [i for i, d in enumerate(bins.delay_end) if d0 * DAY - 1e-6 <= d <= d1 * DAY + 1e-6]
             if not dsel:
@@ -466,6 +476,8 @@ def connectivity_figure(paths=None, animate=None, delay=None, release_time=None,
 
     output = args["output"]
     frames = list(range(fr.values.shape[0]))
+    if args["delay"] is not None and args["release_time"] is not None and not output.endswith(".png"):
+        raise ValueError("--delay with --release-time draws one map: give a .png output")
     if output.endswith(".png"):
         if not -len(frames) <= args["frame"] < len(frames):
             raise ValueError(f"frame {args['frame']} out of range (0..{len(frames) - 1})")
@@ -532,9 +544,10 @@ def main(argv=None):
     p.add_argument("--animate", choices=("release", "delay"), default=d["animate"],
                    help="frames: release bins at a fixed delay (default), or delay bins for a fixed source")
     p.add_argument("--delay", type=float,
-                   help="release animation: delay D [days], the end of a delay bin (default: the largest)")
+                   help="release animation, or snapshot with --release-time: delay D [days], the end of a "
+                        "delay bin (default: the largest)")
     p.add_argument("--release-time",
-                   help="delay animation: centre of the source window, 'YYYY-MM-DD' "
+                   help="delay animation, or snapshot with --delay: centre of the source window, 'YYYY-MM-DD' "
                         "(default: all release bins with complete data)")
     p.add_argument("--window", type=float,
                    help="source window [days], centred, multiple of the release bin width "

@@ -190,6 +190,30 @@ class TestConnectivity(unittest.TestCase):
         with self.assertRaises(ValueError):                 # window beyond the complete data
             compute_frames([self.d], animate="delay", release_time="2000-02-25", window=15)
 
+    def test_snapshot(self):
+        # --delay and --release-time: one map, = the frame of the delay animation
+        # (and of the release animation) for that source and delay.
+        fr = compute_frames([self.d], delay=10, release_time="2000-01-23", window=15, members=[1, 2])
+        self.assertEqual(fr.values.shape[0], 1)
+        e = expected([1, 2], "first_arrival", 1, 1, np.arange(3, 6), np.ones(3))
+        np.testing.assert_allclose(fr.values[0][1:], e[1:], rtol=1e-6)
+        self.assertIn("within 10 d", fr.labels[0])
+        anim = compute_frames([self.d], delay=10, window=15, members=[1, 2])
+        k = [i for i, l in enumerate(anim.labels) if l == fr.labels[0]]
+        self.assertEqual(len(k), 1)
+        np.testing.assert_array_equal(anim.values[k[0]], fr.values[0])
+        fr = compute_frames([self.d], animate="release", delay=5, release_time="2000-01-23",
+                            members=[1], quantity="occupancy")
+        e = expected([1], "occupancy", 1, 0, np.array([4]), np.ones(1))
+        np.testing.assert_allclose(fr.values[0][1:], e[1:], rtol=1e-6)
+        png = self.out("s.png")
+        connectivity_figure([self.d], delay=10, release_time="2000-01-23", output=png, dpi=90)
+        self.assertTrue(os.path.getsize(png) > 0)
+        with self.assertRaises(ValueError):
+            connectivity_figure([self.d], delay=10, release_time="2000-01-23", output=self.out("s.gif"))
+        with self.assertRaises(ValueError):                 # incomplete for 20 days
+            compute_frames([self.d], delay=20, release_time="2000-02-20")
+
     def test_blocks(self):
         fr = compute_frames([self.d], delay=5, members=[1], block=2)
         self.assertEqual(fr.values.shape[1:], (3, 4))

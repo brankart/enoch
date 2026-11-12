@@ -92,9 +92,12 @@ python -m enoch_viz.connectivity work/connectivity --delay 60 --window 30 -o rel
 # Over delay, for a fixed source window (30 days centred on 1 Feb 2018), 3 x 3 blocks
 python -m enoch_viz.connectivity work/connectivity --animate delay --release-time 2018-02-01 \
     --window 30 --block 3 -o delay.gif
-# One frame, one member, occupancy at age 30 days
-python -m enoch_viz.connectivity work/connectivity --members 2 --quantity occupancy --delay 30 \
-    --frame 0 -o occupancy.png
+# One map (no animation): source window of 30 days around 1 Jan 2018, within 60 days
+python -m enoch_viz.connectivity work/connectivity --release-time 2018-01-01 --delay 60 \
+    --window 30 --block 3 -o tromelin_20180101_60d.png
+# One member, occupancy at age 30 days
+python -m enoch_viz.connectivity work/connectivity --members 2 --quantity occupancy \
+    --release-time 2018-01-01 --delay 30 -o occupancy.png
 ```
 
 Maps of the count files of `enoch connectivity`, as a **fraction of the
@@ -112,6 +115,9 @@ For one member, with release bins b of weights w_b:
   - `--animate release` (default): one frame per release bin, the source
     window centred on it, at a fixed delay D;
   - `--animate delay`: one frame per delay bin, for a fixed source window.
+- **One map (snapshot):** give both `--release-time` and `--delay`, with a
+  `.png` output. The source window is centred on the release bin closest to
+  that time.
 - **Source window** (`--window`): a moving window centred on the frame's
   source time, so the animation keeps the release bin as its time step.
   - The width must be a multiple of the release bin width Δ.
@@ -138,8 +144,8 @@ For one member, with release bins b of weights w_b:
 |---|---|---|
 | `paths` | `.` | connectivity files, or directories holding them (member and label from the attributes) |
 | `--animate` | `release` | `release`: frames over release time at a fixed delay; `delay`: frames over delay for a fixed source |
-| `--delay` | largest delay of the file | release animation: delay D [days] (end of a delay bin) |
-| `--release-time` | all release bins with complete data | delay animation: centre of the source window (`YYYY-MM-DD`) |
+| `--delay` | largest delay of the file | release animation, or snapshot with `--release-time`: delay D [days] (end of a delay bin) |
+| `--release-time` | all release bins with complete data | delay animation, or snapshot with `--delay`: centre of the source window (`YYYY-MM-DD`) |
 | `--window` | one release bin | source window [days], centred, multiple of the release bin width |
 | `--period FIRST LAST` | all with complete data | release animation: first and last source times drawn (`YYYY-MM-DD`) |
 | `--delays D0 D1` | all | delay animation: first and last delays drawn [days] |
