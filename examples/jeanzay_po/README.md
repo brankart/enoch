@@ -36,7 +36,9 @@ the order of their names (i.e. of their dates).
 
 1. Once, on a login node: `sh setup_cuda_env.sh` (EnOCH + CUDA,
    KernelAbstractions, Adapt, NCDatasets in `envs/cuda`, Julia depot in
-   `$WORK/julia_depot`).
+   `$HOME/.julia`). CUDA.jl uses the toolkit of the module `cuda/12.6.3`
+   (V100: a 12.x version, CUDA 13 dropped compute capability 7.0) instead of
+   downloading its own (≈ 2–3 GB), so the depot stays near 1 GB.
 2. From the run directory:
    `sbatch $HOME/github/enoch/examples/jeanzay_po/run_po_test.sbatch`.
    The script reads the time of the first record, writes the configurations

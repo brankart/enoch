@@ -27,8 +27,8 @@
 
 set -e
 module purge
-module load julia/1.12.5
-export JULIA_DEPOT_PATH=$WORK/julia_depot       # the depot used by setup_cuda_env.sh
+module load julia/1.12.5 cuda/12.6.3            # same CUDA module as setup_cuda_env.sh
+export JULIA_DEPOT_PATH=$HOME/.julia            # the depot used by setup_cuda_env.sh
 
 ENOCH_DIR=$HOME/github/enoch
 EXAMPLE=$ENOCH_DIR/examples/jeanzay_po
