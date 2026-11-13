@@ -7,6 +7,23 @@ using Enoch: RotatedFrame, rotated_lonlat_cgrid, write_nemo_mesh_mask, write_nem
 using Random
 using Statistics: mean, var
 
+# Device running the serial kernels and recording their arguments. A GPU
+# kernel needs isbits arguments once the backend has converted their arrays
+# (Adapt, through Enoch.map_arrays: ext/EnochKernelAbstractionsExt.jl); here
+# the arrays are replaced by an isbits stand-in (no GPU in the tests).
+struct RecordingDevice
+    args :: Vector{Any}
+end
+Enoch.device_array(::RecordingDevice, a::AbstractArray) = copy(a)
+Enoch.launch!(d::RecordingDevice, f, n, args...) =
+    (push!(d.args, (f, args...)); Enoch.launch!(SerialDevice(), f, n, args...))
+Enoch.synchronize(::RecordingDevice) = nothing
+struct StandInDeviceArray{T, N} <: AbstractArray{T, N}
+    dims :: NTuple{N, Int}
+end
+Base.size(a::StandInDeviceArray) = a.dims
+as_device_arguments(x) = Enoch.map_arrays(a -> StandInDeviceArray{eltype(a), ndims(a)}(size(a)), x)
+
 # Small NEMO-like grid (rotated, land border) with 30 levels of increasing
 # thickness (1 m at the surface to ≈ 70 m; `uniform`: 33.3 m), bottom 1000 m;
 # optional partial bottom cell in the centre column.
@@ -188,6 +205,12 @@ const CHI2_19_999 = 43.8
             end
             p, ps = run(), run(; device = SerialDevice())
             @test p.depth == ps.depth && p.x == ps.x
+            # Kernel arguments convertible for a GPU (Jean Zay run of 2026-11-13:
+            # the random walk with model Kv kept its CuArrays).
+            rec = RecordingDevice(Any[])
+            pr = run(; device = rec)
+            @test pr.depth == p.depth && !isempty(rec.args)
+            @test all(args -> all(a -> isbits(as_device_arguments(a)), args), rec.args)
             @test_throws ArgumentError run(; direction = "backward", start_time_s = 86400.0)
             @test_throws ArgumentError run(; mode = "2d")
             # The same from files with `enoch advect` (kv_source = "model").

@@ -217,6 +217,13 @@ end
 uses_vertical_diffusion(rw::RandomWalk{<:ModelDiffusivity}) = true
 
 # Devices: Kv windows mirrored on the device (attach_device!), WindowView's in kernels.
+# The random walk is a kernel argument: its arrays (device grid, WindowView's)
+# must be reachable by map_arrays, through which the KernelAbstractions
+# extension converts them for the kernel (CuArray -> CuDeviceArray, Adapt).
+const DIFFUSION_STRUCTS = Union{RandomWalk, ModelDiffusivity}
+map_arrays(f, x::DIFFUSION_STRUCTS) =
+    Base.typename(typeof(x)).wrapper(map(k -> map_arrays(f, getfield(x, k)), fieldnames(typeof(x)))...)
+
 kernel_diffusion(rw, grid) = rw
 kernel_diffusion(rw::RandomWalk{<:ModelDiffusivity}, grid) =
     RandomWalk(ModelDiffusivity(grid, kernel_view(rw.diffusivity.kv), kernel_view(rw.diffusivity.zw),

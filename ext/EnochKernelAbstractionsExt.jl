@@ -48,6 +48,7 @@ Enoch.synchronize(d::KADevice) = KernelAbstractions.synchronize(d.backend)
 # (e.g. CuArray -> CuDeviceArray) through Adapt.
 Adapt.adapt_structure(to, x::Enoch.DEVICE_STRUCTS) = Enoch.map_arrays(a -> Adapt.adapt(to, a), x)
 Adapt.adapt_structure(to, x::Enoch.WindowView) = Enoch.map_arrays(a -> Adapt.adapt(to, a), x)
+Adapt.adapt_structure(to, x::Enoch.DIFFUSION_STRUCTS) = Enoch.map_arrays(a -> Adapt.adapt(to, a), x)
 
 Enoch.gpu_device(::Val{:ka_cpu}) = KADevice(KernelAbstractions.CPU())
 

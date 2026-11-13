@@ -20,6 +20,10 @@ center_lon_deg = [12.85]
 center_lat_deg = [44.95]
 radius_km = [10.0]
 depth_min_m = 0.0
-depth_max_m = 10000.0                    # whole water column
+# Whole water column. Depths are drawn uniformly in [depth_min_m, depth_max_m]
+# and rejected below the bottom, so depth_max_m only needs to exceed the
+# deepest bottom in the disc (36 m on the MED12 mesh): with 10000 m, 99.7 % of
+# the draws were rejected and seeding took 11 min on Jean Zay (job 135476).
+depth_max_m = 100.0
 particles_per_center = 1000000
 release_times_s = [@T0@]

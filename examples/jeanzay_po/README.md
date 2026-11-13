@@ -65,3 +65,15 @@ trajectories, statistics and losses (14 lost at the bottom of 10⁶); the
 stepping takes 25 s on 7 threads. Kv sampled at W points along the
 trajectories; trajectories identical with and without tracers. Not checked
 there: grid_T tracers (no grid_T files), the CUDA kernels.
+
+## First run on Jean Zay (job 135476, 2026-11-13)
+
+- CUDA: local toolkit 12.6 of the module, V100 (sm_70), Julia 1.12.5: works.
+- Seeding: 11 min, because `depth_max_m = 10000` made 99.7 % of the depth
+  draws fall below the bottom (now 100 m, which is deeper than the local
+  bottom, 36 m; same distribution).
+- CPU, 9 threads: 30 days in 434 s (stepping 422 s, reading 1.5 s, output
+  10 s), 2.8 GB resident; 79 of 10⁶ lost at the bottom.
+- GPU: kernel compilation failed: the random walk with model Kv kept its
+  `CuArray`s (no Adapt rule for `RandomWalk`/`ModelDiffusivity`). Fixed;
+  to be rerun.
