@@ -76,5 +76,21 @@ there: grid_T tracers (no grid_T files), the CUDA kernels.
 - CPU, 9 threads: 30 days in 434 s (stepping 422 s, reading 1.5 s, output
   10 s), 2.8 GB resident; 79 of 10⁶ lost at the bottom.
 - GPU: kernel compilation failed: the random walk with model Kv kept its
-  `CuArray`s (no Adapt rule for `RandomWalk`/`ModelDiffusivity`). Fixed;
-  to be rerun.
+  `CuArray`s (no Adapt rule for `RandomWalk`/`ModelDiffusivity`). Fixed in
+  `a1bec98`.
+
+## Second run on Jean Zay (job 138584, 2026-11-13, commit `78b6e65`)
+
+| | GPU (1 V100) | CPU (9 threads) |
+|---|---|---|
+| advection, 30 days, 10⁶ particles | 54.6 s (stepping 42.7 s, output 9.8 s) | 415.7 s (stepping 404.2 s, output 10.2 s) |
+| elapsed (with Julia start and compilation) | 111.5 s | 454.9 s |
+| host memory (max resident) | 3.8 GB | 2.7 GB |
+| final status | 999 915 active, 85 lost at the bottom | same |
+
+- Stepping is 9.5 times faster on the GPU than on 9 CPU threads.
+- CPU and GPU agree at every daily output: all positions are identical
+  within 1 m horizontally and 1 cm vertically, and the final status is
+  the same for every particle. No Kv jump decision flipped in this run.
+- Seeding: 30 s, including Julia start (11 min before).
+- Trajectory file: 1.13 GB per run (31 daily outputs, with T, S and Kv).
