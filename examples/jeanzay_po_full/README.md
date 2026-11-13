@@ -1,0 +1,105 @@
+# Example: full Po experiment on Jean Zay (MED12 ensemble, 1979–2020)
+
+Lagrangian study of the Po water in the Adriatic (SIMUMED4a): continuous releases off the Po delta over about 38.5 years, each particle tracked for 5 years, one V100 per ensemble member. Same physics and seeding as the pilots (`examples/jeanzay_po_pilot`, Jean Zay jobs 147056 and 160977).
+
+- **Releases** (`seed_full.toml`): uniform seeding in the Po disc (12.85°E, 44.95°N, 10 km radius, whole water column).
+  - Release times are uniform on the 30-min clock, at **10 000 particles per 30 days** on average (`RATE`), from the first record of the files to 3 years before their last record (`TAIL_DAYS` = 1096).
+  - It is a continuous release at that rate, not a pulse every 30 days.
+  - With the MED12 files (1979-06-29 to 2020-12-25): releases 1979-06-29 to 2017-12-25, **4 686 333 particles per member** (about 10 150 per month).
+  - The random seed is the same for all members, so every member releases the same particles at the same places and times.
+- **Advection** (`advect_full.toml`): RK4, Δt = 30 min, `cgrid_flux`, Kv from the model (`voavt`, well-mixed treatment), Kh = 0; coast reflect, bottom lost, open boundary lost.
+  - Daily output of positions, T, S and Kv (float32).
+  - Each particle is tracked for 1826 days, or until the end of the files.
+- **Tracking:** releases until about 2015-12-26 are tracked for the full 5 years. Those of the last two years (2016–2017) are tracked for 3 to 5 years and keep the status `active` at the end of the run.
+  - For 5-year diagnostics, use the releases until 2015-12; the last two years serve 3-year diagnostics.
+- **No analysis in the job:** trajectories are analysed afterwards (other indicators and figures: POSTPONED).
+
+## Files
+
+| File | Role |
+|---|---|
+| `run_full.sbatch` | Slurm array, one task per member (default members 1–10): times and checks, free space, seeding, GPU advection |
+| `full_times.jl` | Times of the run and number of particles from the files of the member. It checks the four grids U, V, W, T over the whole run before anything is run. |
+| `seed_full.toml`, `advect_full.toml` | Templates; the filled configurations are written to `work/mNNN/` |
+
+## Run
+
+Copy this directory anywhere and add two links:
+
+    data -> the extracted MED12 files:
+            data/mesh_mask_MED12_adriatic.nc
+            data/NNNENS04_5d_*_grid{U,V,W,T}_.nc     (all years of each member)
+    work -> a directory on SCRATCH (about 270 GB per member)
+
+Then:
+
+    sbatch run_full.sbatch                   # members 1-10
+    sbatch --array=11-30 run_full.sbatch     # the other members, when ready
+    sbatch --array=4 run_full.sbatch         # rerun one member
+
+Use EnOCH from commit `891d327` on (tracer sampling once per output step): before it, the output alone would take about 20 h per member.
+
+### Checks before anything is run
+
+Each one stops the task with a message in `enoch_full.e<job>_<N>`.
+
+- **Input files** (`full_times.jl`), for each of the grids U, V, W, T of the member:
+  - time units "seconds since 1949-12-01 00:00:00", Gregorian calendar;
+  - record times increasing over the files;
+  - U records regular over the run (a gap means a missing file);
+  - V, W and T with the same records as U, and the same last record.
+- **Output:**
+  - not in HOME (`work` must be a link to SCRATCH; `ALLOW_HOME=1` overrides);
+  - the file system has enough free space for the trajectory file. The project quota may be lower: check it with `idr_quota_user` before submitting.
+
+### Outputs, per member N (three digits)
+
+- `work/mNNN/output/traj_po_mNNN.nc`: trajectories, about **274 GB** (4 686 333 particles × 1827 observations × 32 B; lost particles hold NaN).
+- `work/mNNN/`: `seed_full.toml`, `advect_full.toml`, `particles_po.nc` (about 200 MB), `gpu_memory.log`.
+- `enoch_full.o<job>_<N>`, `enoch_full.e<job>_<N>`: times, progress every minute, final status, memory.
+
+For 10 members: about 2.7 TB. Files on Jean Zay's SCRATCH that are not accessed for some time are deleted (IDRIS policy: check the current delay). Copy what you keep to STORE, or analyse soon after the runs.
+
+## Settings
+
+Environment variables, for example `RATE=5000 sbatch --array=1 run_full.sbatch`:
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `RELEASE_START` | `first` | first release: first record of the files, or the first record at or after a date YYYY-MM-DD |
+| `TAIL_DAYS` | 1096 | no release in the last TAIL_DAYS days of the files (3 years) |
+| `TRACK_DAYS` | 1826 | tracking of each particle (5 years, whole days) |
+| `RATE` | 10000 | particles per 30 days |
+| `DEVICE` | cuda | `cpu` for a local test |
+| `ENOCH_DIR` | `$HOME/github/enoch` | EnOCH repository |
+| `ENOCH_PROJECT` | `$ENOCH_DIR/envs/cuda` | Julia environment (see `examples/jeanzay_po/setup_cuda_env.sh`) |
+
+The working directory of a member is always `work/mNNN`. It cannot be overridden: an inherited value would make members share files, as `$WORK` did in job 160530.
+
+## Expected cost (estimate, not measured at this size)
+
+Cost model fitted on jobs 147056 (10⁶ particles) and 160977 (8 × 10⁵), after the sampling fix:
+- stepping: 0.13 s per model day + 1.19 s per model day per 10⁶ particles in range + 1.35 per 10⁶ active;
+- output: 0.03 s + 0.15 s per model day per 10⁶ in range.
+
+| | per member |
+|---|---|
+| Run | 15 155 model days (41.5 years) |
+| GPU stepping + output | about 5 h |
+| Seeding, start-up | about 3–4 min |
+| GPU memory | about 1.1 GB (mostly the fields) |
+| Host memory | about 12 GB (extrapolated from 3.3 GB at 10⁵ and 5.0 GB at 10⁶ particles) |
+
+- 10 members: about 50 GPU-hours; 30 members: about 150.
+- `qos_gpu-t3` (20 h) with a 12 h limit per task.
+- EnOCH cannot resume an advection: a failed member is rerun from the start.
+- `enoch advect … --part K/N` splits a member into release periods with identical results (`examples/jeanzay_po_pilot/README.md`), if ever needed.
+
+## Local test (no GPU, no Slurm)
+
+With the 10-day 1979 files in `data/` (5 model days):
+
+    TAIL_DAYS=2 TRACK_DAYS=4 RATE=40000 DEVICE=cpu ENOCH_PROJECT=$HOME/github/enoch \
+        SLURM_ARRAY_TASK_ID=1 bash run_full.sbatch
+
+This gives 4000 particles. Those released in the last 2 days of releases end `active`, observed until the end of the files.

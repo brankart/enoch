@@ -1,0 +1,69 @@
+# Po full experiment (SIMUMED4a): particles released over the whole release
+# period, each tracked for TRACK_DAYS days (5 years: 1826 days, a whole
+# number of output intervals), until the last record of the files. Particles
+# released in the last TRACK_DAYS of the run are tracked until its end only
+# (status "active" at the end). Same physics as the pilots
+# (examples/jeanzay_po_pilot) and as examples/jeanzay_po (CPU/GPU validated,
+# Jean Zay job 138584). Template: run_full.sbatch replaces the placeholders
+# (names between at signs) and writes work/mNNN/advect_full.toml:
+#   T0        start of the run = start of the releases
+#   DURATION  run length (s): from T0 to the last record of the files
+#   TRACK     tracking duration of each particle (s)
+#   MEMBER    ensemble member
+#   DEVICE    cuda (Jean Zay) or cpu (local test)
+#   WORK      working directory of the member (work/mNNN)
+
+[input]
+grid_file = "data/mesh_mask_MED12_adriatic.nc"
+grid_type = "curvilinear"
+u_files = "data/{member}ENS04_5d_*_gridU_.nc"
+v_files = "data/{member}ENS04_5d_*_gridV_.nc"
+w_files = "data/{member}ENS04_5d_*_gridW_.nc"
+u_var = "vozocrtx"
+v_var = "vomecrty"
+w_var = "vovecrtz"
+time_var = "time_counter"
+load = "progressive"
+
+[ensemble]
+members = [@MEMBER@]
+member_digits = 3
+
+[particles]
+labels = ["po"]
+files = "@WORK@/particles_{label}.nc"
+
+[advection]
+timestepper = "rk4"
+interpolation = "cgrid_flux"
+timestep_s = 1800.0
+start_time_s = @T0@
+duration_s = @DURATION@
+tracking_duration_s = @TRACK@   # then the particle is 'completed'
+
+[boundaries]
+surface = "auto"             # reflect (vertical diffusion)
+coast = "reflect"
+bottom = "lost"
+open_boundary = "lost"       # south edge of the extraction (Ionian, 39.9-40.2°N)
+
+[diffusion]
+kv_source = "model"          # voavt of the w files, well-mixed treatment
+kh_m2_s = 0.0
+
+# Sampled at every output: T, S (T points) and Kv (W points).
+[tracers]
+names = ["votemper", "vosaline", "voavt"]
+files = ["data/{member}ENS04_5d_*_gridT_.nc",
+         "data/{member}ENS04_5d_*_gridT_.nc",
+         "data/{member}ENS04_5d_*_gridW_.nc"]
+locations = ["t", "t", "w"]
+
+[compute]
+device = "@DEVICE@"
+
+[output]
+directory = "@WORK@/output"    # trajectories, about 270 GB per member: work/ should be a link to SCRATCH
+output_interval_s = 86400.0  # daily
+precision = "float32"
+overwrite = true
