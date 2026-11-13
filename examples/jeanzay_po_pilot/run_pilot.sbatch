@@ -19,7 +19,11 @@
 # CUDA, see examples/jeanzay_po/setup_cuda_env.sh) locate the code.
 #
 # Charged as 1 GPU (10 cores = the share of one V100, no --exclusive), for the
-# elapsed time. Expected: about 1-1.5 h (estimate from job 138584).
+# elapsed time. Measured (job 147056, 10⁶ particles, 5-year tracking): 1 h 42 min
+# in total (stepping 56 min, output 37 min, analysis 7 min).
+#
+# The ensemble pilot (8 members, 10⁵ particles each) runs this same script
+# through run_ensemble.sbatch, with WORK, ANALYSIS and GPULOG per member.
 #SBATCH --job-name=enoch_pilot
 #SBATCH --account=egi@v100
 #SBATCH --nodes=1
@@ -40,6 +44,9 @@ NPART=${NPART:-1000000}                      # particles released over the perio
 MEMBER=${MEMBER:-1}
 DEVICE=${DEVICE:-cuda}                       # cpu for a local test
 ANALYSE=${ANALYSE:-1}                        # 0: advection only
+WORK=${WORK:-work}                           # configurations, particle file, output/ (trajectories)
+ANALYSIS=${ANALYSIS:-analysis}               # analysis results
+GPULOG=${GPULOG:-gpu_memory.log}             # GPU memory, sampled every minute
 ENOCH_DIR=${ENOCH_DIR:-$HOME/github/enoch}
 export ENOCH_PROJECT=${ENOCH_PROJECT:-$ENOCH_DIR/envs/cuda}
 
@@ -71,29 +78,32 @@ read T0 T1 DURATION TRACK < <($JULIA start_time.jl "$RELEASE_START" "$RELEASE_DA
 [ -n "$TRACK" ] || { echo "start_time.jl failed (see the error file)"; exit 1; }
 echo "T0 = $T0 s, T1 = $T1 s, duration = $DURATION s, tracking = $TRACK s, $NPART particles, member $M3"
 
-mkdir -p work/output analysis
-sed -e "s/@T0@/$T0/" -e "s/@T1@/$T1/" -e "s/@NPART@/$NPART/" seed_pilot.toml > work/seed_pilot.toml
+echo "working directory $WORK, analysis $ANALYSIS"
+mkdir -p "$WORK/output" "$ANALYSIS"
+sed -e "s/@T0@/$T0/" -e "s/@T1@/$T1/" -e "s/@NPART@/$NPART/" -e "s|@WORK@|$WORK|" \
+    seed_pilot.toml > "$WORK/seed_pilot.toml"
 sed -e "s/@T0@/$T0/" -e "s/@DURATION@/$DURATION/" -e "s/@TRACK@/$TRACK/" \
-    -e "s/@MEMBER@/$MEMBER/" -e "s/@DEVICE@/$DEVICE/" advect_pilot.toml > work/advect_pilot.toml
+    -e "s/@MEMBER@/$MEMBER/" -e "s/@DEVICE@/$DEVICE/" -e "s|@WORK@|$WORK|" \
+    advect_pilot.toml > "$WORK/advect_pilot.toml"
 
 date
-$JULIA $ENOCH_DIR/bin/enoch.jl seed work/seed_pilot.toml
+$JULIA $ENOCH_DIR/bin/enoch.jl seed "$WORK/seed_pilot.toml"
 
 # GPU memory used, sampled every minute during the advection.
 MONITOR=""
 if [ "$DEVICE" = cuda ] && command -v nvidia-smi > /dev/null 2>&1; then
-    nvidia-smi --query-gpu=timestamp,memory.used --format=csv,noheader -l 60 > gpu_memory.log &
+    nvidia-smi --query-gpu=timestamp,memory.used --format=csv,noheader -l 60 > "$GPULOG" &
     MONITOR=$!
 fi
 date
-timed julia -t $THREADS $ENOCH_DIR/bin/enoch.jl advect work/advect_pilot.toml
+timed julia -t $THREADS $ENOCH_DIR/bin/enoch.jl advect "$WORK/advect_pilot.toml"
 [ -n "$MONITOR" ] && kill $MONITOR
 date
-ls -l work/output/traj_po_m${M3}.nc
+ls -l "$WORK/output/traj_po_m${M3}.nc"
 
 if [ "$ANALYSE" = 1 ]; then
-    timed julia -t $THREADS --project=$ENOCH_PROJECT analyse_pilot.jl work/output/traj_po_m${M3}.nc \
-        data/mesh_mask_MED12_adriatic.nc analysis
-    [ -f gpu_memory.log ] && echo "GPU memory used (max): $(awk -F', ' '{print $2}' gpu_memory.log | sort -n | tail -1)"
+    timed julia -t $THREADS --project=$ENOCH_PROJECT analyse_pilot.jl "$WORK/output/traj_po_m${M3}.nc" \
+        data/mesh_mask_MED12_adriatic.nc "$ANALYSIS"
+    [ -f "$GPULOG" ] && echo "GPU memory used (max): $(awk -F', ' '{print $2}' "$GPULOG" | sort -n | tail -1)"
     date
 fi

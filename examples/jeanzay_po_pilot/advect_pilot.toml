@@ -8,6 +8,7 @@
 #   TRACK     tracking duration of each particle (s)
 #   MEMBER    ensemble member
 #   DEVICE    cuda (Jean Zay) or cpu (local test)
+#   WORK      working directory (default work; work/mNNN for the ensemble pilot)
 
 [input]
 grid_file = "data/mesh_mask_MED12_adriatic.nc"
@@ -27,7 +28,7 @@ member_digits = 3
 
 [particles]
 labels = ["po"]
-files = "work/particles_{label}.nc"
+files = "@WORK@/particles_{label}.nc"
 
 [advection]
 timestepper = "rk4"
@@ -59,7 +60,7 @@ locations = ["t", "t", "w"]
 device = "@DEVICE@"
 
 [output]
-directory = "work/output"      # trajectories (about 58 GB): under work/, e.g. a link to SCRATCH
+directory = "@WORK@/output"    # trajectories (about 58 GB for 10⁶ particles): under work/, e.g. a link to SCRATCH
 output_interval_s = 86400.0  # daily
 precision = "float32"
 overwrite = true

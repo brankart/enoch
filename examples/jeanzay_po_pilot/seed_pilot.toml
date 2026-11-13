@@ -1,10 +1,11 @@
 # Po pilot (SIMUMED2): uniform seeding off the Po delta, releases spread
 # uniformly over one year. Template: run_pilot.sbatch replaces the
-# placeholders (names between at signs) and writes work/seed_pilot.toml:
+# placeholders (names between at signs) and writes WORK/seed_pilot.toml:
 #   T0     start of the release period (first record of the input files at
 #          or after RELEASE_START, seconds since 1949-12-01)
 #   T1     end of the release period, T0 + RELEASE_DAYS days
 #   NPART  number of particles released over the period
+#   WORK   working directory (default work; work/mNNN for the ensemble pilot)
 #
 # Disc as in examples/jeanzay_po (12.85°E, 44.95°N, 10 km, water depth
 # 30-35 m), whole water column.
@@ -12,7 +13,7 @@
 [seeding]
 method = "uniform"
 label = "po"
-output_file = "work/particles_{label}.nc"
+output_file = "@WORK@/particles_{label}.nc"
 time_origin = "1949-12-01 00:00:00"      # time origin of the MED12 files
 grid_file = "data/mesh_mask_MED12_adriatic.nc"
 grid_type = "curvilinear"

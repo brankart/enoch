@@ -1,4 +1,4 @@
-# Example: Po pilot on Jean Zay (one member, 6 years, one V100)
+# Example: Po pilots on Jean Zay (one member with 10⁶ particles; 8 members with 10⁵)
 
 Pilot run of the Po study (SIMUMED2), to design the 40-year × 30-member
 ensemble. It measures the probability that Po water reaches deep water, the
@@ -26,6 +26,8 @@ losses over time, and the cost of a multi-year run.
 | `seed_pilot.toml`, `advect_pilot.toml` | Templates; the filled configurations are written to `work/` |
 | `analyse_pilot.jl` | Analysis of the trajectory file (one pass, by blocks of 10 000 particles) |
 | `plot_first_passage.py` | Maps of the first passage below each depth (Python: numpy, matplotlib, netCDF4) |
+| `run_ensemble.sbatch` | Ensemble pilot: Slurm array, members 001–008, 10⁵ particles each, otherwise `run_pilot.sbatch` unchanged |
+| `ensemble_spread.jl` | Spread between members against the counting noise, from the `events.nc` of each member |
 
 ## Run
 
@@ -57,6 +59,9 @@ Settings are environment variables, for example `RELEASE_START=2001-01-01 sbatch
 | `ANALYSE` | 1 | 0: advection only |
 | `ENOCH_DIR` | `$HOME/github/enoch` | EnOCH repository |
 | `ENOCH_PROJECT` | `$ENOCH_DIR/envs/cuda` | Julia environment (see `examples/jeanzay_po/setup_cuda_env.sh`) |
+| `WORK` | `work` | configurations, particle file, `output/` (trajectories) |
+| `ANALYSIS` | `analysis` | analysis results |
+| `GPULOG` | `gpu_memory.log` | GPU memory, sampled every minute |
 
 The period 1987–1995 covers the Eastern Mediterranean Transient, when Adriatic deep-water formation was not typical; 1999 is after it.
 
@@ -71,19 +76,44 @@ With a few days of files in `data/`, for example the 10-day files of 1979:
     RELEASE_START=1979-06-29 RELEASE_DAYS=2 TRACK_DAYS=2 NPART=20000 DEVICE=cpu \
         ENOCH_PROJECT=$HOME/github/enoch bash run_pilot.sbatch
 
-## Expected cost
+## Measured cost (Jean Zay job 147056, 10⁶ particles, member 001, 1999 releases)
 
-These are estimates from job 138584 (30 days, 10⁶ particles: GPU stepping 42.7 s), not measured.
+| | |
+|---|---|
+| Whole job (seeding to analysis) | 1 h 42 min, i.e. about 1.7 GPU-hours |
+| Advection | 5638 s: stepping 3367 s, output 2200 s, field reading 2 s (28 s hidden) |
+| Analysis | 425 s (378 s to read the 59 GB) |
+| Memory | GPU 1.1 GB; host 5.0 GB (advection), 1.9 GB (analysis) |
+| Trajectory file | 59.1 GB |
 
-- **Stepping:** about 5·10⁶ particle-years in flight (10⁶ particles × 5 years). That is about 45–60 min on one V100.
-  - The ramps at the start and at the end have fewer particles, so the GPU is used less efficiently there.
-  - Lost particles cost only a status test.
-- **Output:** 58 GB. Each particle has 1827 observations of time (float64) and of lon, lat, depth, T, S, Kv (float32), and particles lost early are filled with NaN. Writing it takes about 10 min at the rate of job 138584.
-- **Reading the inputs:** about 440 records of each grid, mostly hidden behind the stepping.
-- **Analysis:** reads the 58 GB once; mostly I/O, about 5–15 min.
-- **Total:** about 1.5 h. The limit is set to 4 h in `qos_gpu-t3` (whose limit is 20 h). Charged as 1 GPU for the elapsed time.
+- **Lost particles are not free.** A particle stays in the stepping range from its release to the end of its tracking, lost or not.
+  - With 10⁶ particles in range, the stepping fell only from 2.12 to 1.51 s per model day while the active fraction fell from 62 % to 13 % (yearly means 2000–2003).
+  - The cost follows the particles in range (release rate × tracking duration) more than the active ones.
+- **Output (2200 s):** mostly the sampling of T, S and Kv, not the file writing.
+  - The tracers are sampled once per group of particles released at the same time step, at a fixed cost of about 50 µs per group (local benchmark: 52 µs; pilot: 1.2 s per model day against 0.33 s for the single release of job 138584).
+  - Here there are up to 365 groups per time step, i.e. about 1 s per model day, whatever the number of particles.
+  - With releases spread over 5 years in range, this would be about 4.5 s per model day.
+- EnOCH cannot resume an advection from a saved state, so a run must fit in one job.
 
-EnOCH cannot resume an advection from a saved state. A run must therefore fit in one job. This one should, with a wide margin.
+### Ensemble pilot (`run_ensemble.sbatch`)
+
+Members 001–008, the same releases and settings as the first pilot (1999, 5-year tracking, daily output, same seeding: all members release the same particles at the same times), 10⁵ particles each. One array task per member, one V100 each.
+
+    sbatch run_ensemble.sbatch
+    # when all tasks are done (a few seconds, CPU):
+    julia --project=$HOME/github/enoch/envs/cuda ensemble_spread.jl analysis/ensemble analysis/m0*/events.nc
+
+- **Expected cost:** 45–60 min per member, about 6–8 GPU-hours in total (estimate).
+  - The output does not shrink with the particle number (see above).
+  - The stepping has a fixed part of roughly 0.25 s per model day, uncertain, that this run will measure.
+- **Outputs:**
+  - `work/mNNN/output/traj_po_mNNN.nc` (about 6 GB each);
+  - `analysis/mNNN/` (the analysis of the first pilot, `gpu_memory.log`), `enoch_ens.o<job>_<member>`;
+  - `analysis/ensemble/summary_ensemble.md` and `indicators.csv`.
+- **Input files:** `data/00{1..8}ENS04_5d_*_grid{U,V,W,T}_.nc` covering 1999-01-05 to 2005-01-04, i.e. the files of the years 1999 to 2005 (from the one holding the first record at or after 1999-01-01) for each member. `start_time.jl` checks the U files of each member; V, W and T must cover the same period.
+- **`ensemble_spread.jl` indicators:** reached each depth (all releases, by release season), first passage below each depth per winter (December–April; also with a first stay > 30 days), and southward Otranto crossings per year (all, and below 400 m).
+- **Statistics:** for each indicator, the mean, the counting noise of one member (binomial), the spread between members after removing it (with a 95 % interval), F = observed variance / counting variance and its 95 % point without spread, and the particles needed for a counting noise of a third of the spread.
+- With 8 members, a spread is known within about ±50 % in variance: this run gives an order of magnitude, enough to choose the particle number.
 
 ## Analysis outputs (`analysis/`)
 

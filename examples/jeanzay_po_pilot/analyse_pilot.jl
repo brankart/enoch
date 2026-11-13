@@ -280,11 +280,16 @@ end
 
 println(io, "\n## Expected precision for the full study (counting error only)\n")
 month_s = 365.25 * 86400 / 12
-R_plan = 1e6 / (track_s / month_s)                   # per month: 10⁶ in flight without losses
-R_loss = 1e6 / (τ / month_s)                         # per month: 10⁶ in flight with the pilot's losses
-println(io, @sprintf("Release rates per member keeping about 10⁶ particles in flight: %.0f per month without losses, ", R_plan),
-        @sprintf("%.0f per month with the losses of this pilot (mean time in flight %.2f years).", R_loss, τ / (365.25 * 86400)),
-        " Lost particles stay in the stepping range until the end of their tracking, but cost only a status test.\n")
+R_plan = 1e6 / (track_s / month_s)                   # per month: 10⁶ in range (lost or not)
+R_loss = 1e6 / (τ / month_s)                         # per month: 10⁶ active, with the pilot's losses
+println(io, @sprintf("Release rates per member: %.0f per month keep about 10⁶ particles in range ", R_plan),
+        "(released and not yet at the end of their tracking, lost or not); ",
+        @sprintf("%.0f per month keep about 10⁶ active, with the losses of this pilot (mean time in flight %.2f years). ",
+                 R_loss, τ / (365.25 * 86400)),
+        "The cost follows mainly the particles in range: lost particles stay in the stepping range until the end of ",
+        "their tracking and still cost a large part of an active one (Po pilot, Jean Zay job 147056: with 10⁶ particles ",
+        "in range, the GPU stepping fell only from 2.12 to 1.51 s per model day while the active fraction fell from ",
+        "62 % to 13 %). The output also writes every particle in range (NaN once lost).\n")
 println(io, "Relative error √((1 − p)/(p N)) of the probability p of reaching each depth within the tracking (p from this pilot):\n")
 println(io, "| depth | p | rate / month | member × season | member × year | 30 members × season |\n|---|---|---|---|---|---|")
 for (m, d) in enumerate(DEPTHS), R in (R_plan, R_loss)
