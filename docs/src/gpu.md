@@ -71,6 +71,9 @@ julia bin/enoch.jl advect advect.toml      # with [compute] device = "cuda"
   KernelAbstractions. It needs only KernelAbstractions and Adapt in the
   environment.
 
+First test on Jean Zay (one V100, CPU and GPU runs compared):
+`examples/jeanzay_po/`.
+
 ## Several GPUs: one member per GPU
 
 Combine with `--distribute` (see `examples/slurm/`):

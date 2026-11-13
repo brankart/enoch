@@ -1,5 +1,6 @@
 # "masked_linear" interpolation of T-point fields (tracers):
-# trilinear in (λ, φ, z) from T points on T levels, linear in time, using
+# trilinear in (λ, φ, z) from T points on T levels (or on W levels for
+# fields at W points, e.g. the vertical diffusivity), linear in time, using
 # only ocean points (tmask = 1). The weights of the 8 surrounding points are
 # those of trilinear interpolation, set to 0 on land and renormalised:
 #     f = Σ_ocean w_k f_k / Σ_ocean w_k,
@@ -23,14 +24,17 @@
 end
 
 """
-    interpolate_tracer(window, grid, lon, lat, depth, t) -> value
+    interpolate_tracer(window, grid, lon, lat, depth, t, levels = grid.depth_t_m) -> value
 
-Masked trilinear interpolation (see top of file) of the T-point field held by
-`window` at (lon, lat, depth, t). The records for `t` must be loaded.
+Masked trilinear interpolation (see top of file) of the field held by
+`window` at (lon, lat, depth, t): horizontally from the T points, vertically
+from the levels `levels` (`grid.depth_t_m` for T points, `grid.depth_w_m` for
+W points: level k is the top face of cell k, an ocean point where cell k is).
+The records for `t` must be loaded.
 """
-@inline function interpolate_tracer(window, g::CGrid, lon, lat, depth, t)
+@inline function interpolate_tracer(window, g::CGrid, lon, lat, depth, t, levels = g.depth_t_m)
     i0, fx, j0, fy = horizontal_index(g, (0.0, 0.0), lon, lat)
-    k0, fz = vertical_index(g.depth_t_m, depth)
+    k0, fz = vertical_index(levels, depth)
     s0, s1, a = time_weights(window, t)
     f0 = masked_trilinear(window.data, s0, g.tmask, i0, fx, j0, fy, k0, fz)
     a == 0 && return f0

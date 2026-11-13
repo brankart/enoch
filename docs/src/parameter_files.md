@@ -296,6 +296,13 @@ diffusion (`kv_m2_s > 0` or `kv_source = "model"`) and clamps otherwise.
 **`[tracers]`:** `names` and `files` must have the same length (one file
 pattern per tracer, same rules as `u_files`). Tracer files must have the
 same time origin as the velocity files.
+- **Grid location:** `locations` gives `"t"` (default) or `"w"` per
+  tracer. A W-point field (e.g. `voavt`, on `depthw`) is interpolated
+  vertically between the W levels (top faces of the cells); a NEMO variable
+  whose vertical dimension (`deptht`, `depthw`) contradicts its location is
+  refused. Not available on CROCO grids.
+- **Vertical position:** tracers are sampled at the particle depth (with
+  `cgrid_flux` on NEMO grids, not at its vertical state κ).
 
 **`[output]`:**
 - `output_interval_s` must be a multiple of `timestep_s`. It must also
@@ -382,6 +389,7 @@ same time origin as the velocity files.
 |---|---|---|---|---|---|
 | `names` | list of strings | `[]` |  |  | tracer variables sampled at the particle positions at output times |
 | `files` | list of strings | `[]` |  |  | file pattern of each tracer (same rules as u_files) |
+| `locations` | list of strings | `[]` |  |  | grid location of each tracer: "t" (T points) or "w" (W points, e.g. vertical diffusivity; z-level grids); empty = all "t" |
 | `interpolation` | string | `"masked_linear"` |  | `"masked_linear"` | interpolation of tracers (ocean points only) |
 
 **`[compute]`**

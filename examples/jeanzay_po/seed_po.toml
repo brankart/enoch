@@ -1,0 +1,25 @@
+# Uniform seeding off the Po delta (NEMO MED12, Adriatic extraction
+# x 269-370, y 157-262 with ncks, i.e. 0-based indices). The centre is about
+# 20 km east of the delta tip (model coast near 12.6°E, 45.0°N), away from the
+# river runoff cells. Water depth 30-35 m: the whole column is seeded.
+#
+# @T0@ is replaced by run_po_test.sbatch with the time of the first record of
+# the first u file (centre of the first 5-day mean).
+
+[seeding]
+method = "uniform"
+label = "po"
+output_file = "work/particles_{label}.nc"
+time_origin = "1949-12-01 00:00:00"      # time origin of the MED12 files
+grid_file = "data/mesh_mask_MED12_adriatic.nc"
+grid_type = "curvilinear"
+rng_seed = 1
+
+[uniform]
+center_lon_deg = [12.85]
+center_lat_deg = [44.95]
+radius_km = [10.0]
+depth_min_m = 0.0
+depth_max_m = 10000.0                    # whole water column
+particles_per_center = 1000000
+release_times_s = [@T0@]

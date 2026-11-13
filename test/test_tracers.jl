@@ -1,7 +1,7 @@
 using NCDatasets
 using Enoch: RegularLonLatCGrid, ConstantRecords, ArrayRecords, FieldWindow, ensure_window!,
              interpolate_tracer, interpolate_component, TracerSampler, sample!, Particles,
-             point_lons, point_lats, depth_t, validate_parameters, run_seeding, run_advection,
+             point_lons, point_lats, depth_t, depth_w, validate_parameters, run_seeding, run_advection,
              angular_distance, build_vortex, ACTIVE
 using Random
 
@@ -51,6 +51,33 @@ using Random
         v = sample!(s, p, 0.0)
         @test v[1][1] == 7.0 && isnan(v[1][2])
         @test_throws DimensionMismatch TracerSampler(g, ["temp"], [ConstantRecords(zeros(2, 2, 2), [0.0])])
+        @test_throws ArgumentError TracerSampler(g, ["temp"], [ConstantRecords(fill(7.0, g.nx, g.ny, g.nz), [0.0])];
+                                                 locations = [:u])
+    end
+
+    @testset "W levels; sampled at the physical depth" begin
+        # Field linear in depth, stored on W levels (top faces) or on T levels.
+        f(z) = 1e-5 + 2e-4z
+        wdata = [f(z) for _ in 1:g.nx, _ in 1:g.ny, z in depth_w(g)]
+        tdata = [f(z) for _ in 1:g.nx, _ in 1:g.ny, z in depth_t(g)]
+        ww = FieldWindow(ConstantRecords(wdata, [0.0]))
+        ensure_window!(ww, 0.0, 0.0)
+        for z in range(depth_w(g)[1], depth_w(g)[end]; length = 17)
+            @test interpolate_tracer(ww, g, 1.3, 41.7, z, 0.0, depth_w(g)) ≈ f(z) atol = 1e-14
+        end
+        # W data read as T data would be shifted by half a cell:
+        @test !(interpolate_tracer(ww, g, 1.3, 41.7, 150.0, 0.0) ≈ f(150.0))
+
+        s = TracerSampler(g, ["kv", "temp"], [ConstantRecords(wdata, [0.0]), ConstantRecords(tdata, [0.0])];
+                          locations = [:w, :t])
+        p = Particles([1.3, 2.1], [41.7, 42.2], [60.0, 140.0])
+        p.status .= ACTIVE
+        p.x .= p.lon
+        p.y .= p.lat
+        p.zs .= [0.7, 1.9]        # a vertical state that is not a depth (as κ with cgrid_flux on NEMO)
+        v = sample!(s, p, 0.0)
+        @test v[1] ≈ f.(p.depth) atol = 1e-14
+        @test v[2] ≈ f.(p.depth) atol = 1e-14
     end
 
     @testset "tagging along vortex trajectories" begin
@@ -87,6 +114,18 @@ using Random
                         @test maximum(abs, a[:, i] .- a[1, i]) < 5e-3
                     end
                 end
+                # [tracers] locations: length, values, and the vertical dimension of NEMO files.
+                raw["tracers"]["locations"] = ["t", "w"]
+                @test_throws Enoch.ParameterError validate_parameters(raw, "advect")
+                raw["tracers"]["locations"] = ["u"]
+                @test_throws Enoch.ParameterError validate_parameters(raw, "advect")
+                delete!(raw["tracers"], "locations")
+                NCDataset("kvw.nc", "c") do ds
+                    defDim(ds, "x", 2); defDim(ds, "y", 2); defDim(ds, "depthw", 3); defDim(ds, "time_counter", 1)
+                    defVar(ds, "voavt", zeros(2, 2, 3, 1), ("x", "y", "depthw", "time_counter"))
+                end
+                @test_throws ArgumentError Enoch.check_tracer_location("kvw.nc", "voavt", "t")
+                @test Enoch.check_tracer_location("kvw.nc", "voavt", "w") === nothing
                 raw["tracers"]["files"] = String[]
                 @test_throws Enoch.ParameterError validate_parameters(raw, "advect")
             end

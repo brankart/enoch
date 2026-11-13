@@ -1,0 +1,61 @@
+# First test of EnOCH on Jean Zay (V100): the Po release advected for 30 days
+# in member 001, with the flux-preserving C-grid scheme and Kv from the model
+# (voavt, well-mixed treatment). run_po_test.sbatch makes two copies:
+# @DEVICE@ = "cpu" (threads, reference) and "cuda" (GPU), and @T0@ = the
+# time of the first record.
+
+[input]
+grid_file = "data/mesh_mask_MED12_adriatic.nc"
+grid_type = "curvilinear"
+u_files = "data/{member}ENS04_5d_*_gridU_.nc"
+v_files = "data/{member}ENS04_5d_*_gridV_.nc"
+w_files = "data/{member}ENS04_5d_*_gridW_.nc"
+u_var = "vozocrtx"
+v_var = "vomecrty"
+w_var = "vovecrtz"
+time_var = "time_counter"
+load = "progressive"
+
+[ensemble]
+members = [1]
+member_digits = 3
+
+[particles]
+labels = ["po"]
+files = "work/particles_{label}.nc"
+
+[advection]
+timestepper = "rk4"
+interpolation = "cgrid_flux"
+timestep_s = 1800.0
+start_time_s = @T0@
+duration_s = 2592000.0       # 30 days
+
+[boundaries]
+surface = "auto"             # reflect (vertical diffusion)
+coast = "reflect"
+bottom = "lost"
+open_boundary = "lost"
+
+[diffusion]
+kv_source = "model"          # voavt of the w files
+kh_m2_s = 0.0
+
+# Sampled at every output: T and S (T points, grid_T files) and the vertical
+# diffusivity Kv (W points, grid_W files; interpolated between W levels).
+# votemper, vosaline: assumed names in the MED12 grid_T files (to check).
+[tracers]
+names = ["votemper", "vosaline", "voavt"]
+files = ["data/{member}ENS04_5d_*_gridT_.nc",
+         "data/{member}ENS04_5d_*_gridT_.nc",
+         "data/{member}ENS04_5d_*_gridW_.nc"]
+locations = ["t", "t", "w"]
+
+[compute]
+device = "@DEVICE@"
+
+[output]
+directory = "work/@DEVICE@"
+output_interval_s = 86400.0
+precision = "float32"
+overwrite = true

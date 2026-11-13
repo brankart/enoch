@@ -94,6 +94,9 @@ const ADVECT_SCHEMA = ParameterSchema(
                           description = "tracer variables sampled at the particle positions at output times"),
             ParameterSpec("files", Vector{String}, String[];
                           description = "file pattern of each tracer (same rules as u_files)"),
+            ParameterSpec("locations", Vector{String}, String[];
+                          description = "grid location of each tracer: \"t\" (T points) or \"w\" (W points, " *
+                                        "e.g. vertical diffusivity; z-level grids); empty = all \"t\""),
             ParameterSpec("interpolation", String, "masked_linear"; allowed = ["masked_linear"],
                           description = "interpolation of tracers (ocean points only)"),
         ],
@@ -122,6 +125,13 @@ const ADVECT_SCHEMA = ParameterSchema(
         p -> isempty(p["particles"]["labels"]) ? "[particles] labels is empty" : nothing,
         p -> length(p["tracers"]["names"]) == length(p["tracers"]["files"]) ? nothing :
              "[tracers] names and files must have the same length",
+        p -> isempty(p["tracers"]["locations"]) ||
+             length(p["tracers"]["locations"]) == length(p["tracers"]["names"]) ? nothing :
+             "[tracers] locations must be empty or have the length of names",
+        p -> all(in(("t", "w")), p["tracers"]["locations"]) ? nothing :
+             "[tracers] locations must be \"t\" or \"w\"",
+        p -> p["input"]["grid_type"] == "croco" && "w" in p["tracers"]["locations"] ?
+             "[tracers] locations = \"w\" is not implemented on CROCO grids" : nothing,
         p -> all(l -> occursin(r"^[A-Za-z0-9_.-]+$", l), p["particles"]["labels"]) ? nothing :
              "[particles] labels may only contain letters, digits, '_', '.', '-'",
         p -> occursin(r"^[A-Za-z0-9_.-]+$", p["output"]["prefix"]) ? nothing :
@@ -259,16 +269,37 @@ Tracer fields of one member (same time origin as the velocity).
 """
 function member_tracers(params, grid, member, origin)
     tr, inp = params["tracers"], params["input"]
-    sources = map(zip(tr["names"], tr["files"])) do (name, pattern)
-        s = NetCDFRecords(run_files(params, pattern, member), name; time_var = inp["time_var"])
+    locations = isempty(tr["locations"]) ? fill("t", length(tr["names"])) : tr["locations"]
+    sources = map(zip(tr["names"], tr["files"], locations)) do (name, pattern, location)
+        files = run_files(params, pattern, member)
+        isempty(files) || check_tracer_location(first(files), name, location)
+        s = NetCDFRecords(files, name; time_var = inp["time_var"])
         s.time_origin == origin ||
             throw(ArgumentError("tracer $name: time origin \"$(s.time_origin)\" differs from velocity \"$origin\""))
         s
     end
-    attributes = [s.attributes for s in sources]
+    attributes = [merge(s.attributes, Dict{String, Any}("enoch_grid_location" => uppercase(l)))
+                  for (s, l) in zip(sources, locations)]
     eltype = storage_type(inp)
     inp["load"] == "all" && (sources = map(s -> load_all_records(s; eltype), sources))
-    return TracerSampler(grid, tr["names"], sources; attributes, eltype, prefetch = uses_prefetch(inp))
+    return TracerSampler(grid, tr["names"], sources; attributes, locations = Symbol.(locations),
+                         eltype, prefetch = uses_prefetch(inp))
+end
+
+# NEMO names the vertical dimension of its output by grid location (deptht,
+# depthu, depthv, depthw): a tracer whose vertical dimension names the other
+# location than [tracers] locations is refused, since T and W levels differ
+# by half a cell.
+function check_tracer_location(path, name, location)
+    vdim = NCDataset(path) do ds
+        haskey(ds, name) || return ""
+        dims = dimnames(ds[name])
+        return length(dims) == 4 ? lowercase(dims[3]) : ""
+    end
+    wrong = location == "t" ? startswith(vdim, "depthw") : startswith(vdim, "deptht")
+    wrong && throw(ArgumentError("tracer $name: vertical dimension '$vdim' in $path, but [tracers] " *
+                                 "location is \"$location\" (set \"$(location == "t" ? "w" : "t")\")"))
+    return nothing
 end
 
 """Storage type of the records from `[input] storage`."""
