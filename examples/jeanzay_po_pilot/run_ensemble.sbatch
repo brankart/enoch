@@ -16,12 +16,11 @@
 # After all tasks have finished, the spread between members:
 #     julia --project=$HOME/github/enoch/envs/cuda ensemble_spread.jl analysis/ensemble analysis/m0*/events.nc
 #
-# Expected per member (estimate from job 147056 and a local benchmark, not
-# measured at 10⁵ particles): 45-60 min, i.e. 6-8 GPU-hours for the 8 members.
-# The output does not shrink with the particle number: the tracers are
-# sampled once per group of particles released at the same time step, with a
-# fixed cost of about 50 µs per group (up to 365 groups per step here), i.e.
-# about 1 s per model day whatever the number of particles.
+# Expected per member (estimate from job 147056 and local benchmarks, not
+# measured at 10⁵ particles): about 20 min, i.e. about 3 GPU-hours for the 8
+# members. Needs EnOCH with the tracer sampling done once per output step
+# (SIMUMED3b): before it, the output cost about 1 s per model day whatever the
+# number of particles (45-60 min per member).
 #SBATCH --job-name=enoch_ens
 #SBATCH --account=egi@v100
 #SBATCH --array=1-8
@@ -31,7 +30,7 @@
 #SBATCH --cpus-per-task=10
 #SBATCH --hint=nomultithread
 #SBATCH --qos=qos_gpu-t3
-#SBATCH --time=02:00:00
+#SBATCH --time=01:00:00
 #SBATCH --output=enoch_ens.o%A_%a
 #SBATCH --error=enoch_ens.e%A_%a
 

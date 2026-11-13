@@ -514,9 +514,25 @@ function advect_units(params, units, nparts, device, verbose)
                 function output(p, t, nloc)
                     n = n_first + nloc
                     timer.output_s += @elapsed begin
-                        for (indices, k) in output_groups(schedule, n, every, nobs)
-                            values = ntracers(tracers) == 0 ? () : sample!(tracers, p, t, indices)
-                            record!(writer, p, t, indices, k, values)
+                        groups = output_groups(schedule, n, every, nobs)
+                        if ntracers(tracers) == 0
+                            for (indices, k) in groups
+                                record!(writer, p, t, indices, k)
+                            end
+                        elseif !isempty(groups)
+                            # One sampling of all the particles written at this step
+                            # (one threaded loop per tracer, not per group: with
+                            # releases spread over the tracking duration there are
+                            # thousands of small groups per step), then the values of
+                            # each group. Same values as sampling group by group.
+                            all_indices = reduce(vcat, first.(groups))
+                            values = sample!(tracers, p, t, all_indices)
+                            offset = 0
+                            for (indices, k) in groups
+                                r = offset .+ (1:length(indices))
+                                record!(writer, p, t, indices, k, [view(v, r) for v in values])
+                                offset += length(indices)
+                            end
                         end
                         while done[] < length(p) && schedule.step[done[] + 1] + last_obs <= n
                             done[] += 1

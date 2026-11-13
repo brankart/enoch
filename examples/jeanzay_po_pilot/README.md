@@ -90,9 +90,12 @@ With a few days of files in `data/`, for example the 10-day files of 1979:
   - With 10⁶ particles in range, the stepping fell only from 2.12 to 1.51 s per model day while the active fraction fell from 62 % to 13 % (yearly means 2000–2003).
   - The cost follows the particles in range (release rate × tracking duration) more than the active ones.
 - **Output (2200 s):** mostly the sampling of T, S and Kv, not the file writing.
-  - The tracers are sampled once per group of particles released at the same time step, at a fixed cost of about 50 µs per group (local benchmark: 52 µs; pilot: 1.2 s per model day against 0.33 s for the single release of job 138584).
-  - Here there are up to 365 groups per time step, i.e. about 1 s per model day, whatever the number of particles.
-  - With releases spread over 5 years in range, this would be about 4.5 s per model day.
+  - In that version, the tracers were sampled once per group of particles released at the same time step, at a fixed cost of about 50 µs per group.
+  - Here there were up to 365 groups per time step, i.e. about 1.2 s per model day whatever the number of particles; with releases spread over 5 years in range, about 5 s.
+  - **Fixed since (SIMUMED3b):** one sampling per output step, with identical values. Local benchmark, 10⁶ particles in range: 1.26 → 0.14 s per model day (1-year releases), 5.3 → 0.17 s (5-year releases).
+- **Splitting a run:** `--part K/N` splits the particles, sorted by release time, into N consecutive blocks, i.e. release periods. Each part runs from its first release to the end of its tracking.
+  - The random walk is counter-based (particle id, step), so the parts together are identical to a single run. Checked bitwise on a local run with 2 parts.
+  - Each part writes its own file with the same layout, holding a subset of the particles.
 - EnOCH cannot resume an advection from a saved state, so a run must fit in one job.
 
 ### Ensemble pilot (`run_ensemble.sbatch`)
@@ -103,9 +106,8 @@ Members 001–008, the same releases and settings as the first pilot (1999, 5-ye
     # when all tasks are done (a few seconds, CPU):
     julia --project=$HOME/github/enoch/envs/cuda ensemble_spread.jl analysis/ensemble analysis/m0*/events.nc
 
-- **Expected cost:** 45–60 min per member, about 6–8 GPU-hours in total (estimate).
-  - The output does not shrink with the particle number (see above).
-  - The stepping has a fixed part of roughly 0.25 s per model day, uncertain, that this run will measure.
+- **Expected cost:** about 20 min per member, about 3 GPU-hours in total (estimate, with the sampling fix).
+  - The stepping has a fixed part of roughly 0.25 s per model day, uncertain, that this run will measure (about 10 of the 20 min).
 - **Outputs:**
   - `work/mNNN/output/traj_po_mNNN.nc` (about 6 GB each);
   - `analysis/mNNN/` (the analysis of the first pilot, `gpu_memory.log`), `enoch_ens.o<job>_<member>`;

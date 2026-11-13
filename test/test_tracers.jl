@@ -114,6 +114,31 @@ using Random
                         @test maximum(abs, a[:, i] .- a[1, i]) < 5e-3
                     end
                 end
+                # Staggered releases: several groups of particles (same output
+                # phase, different observation index) are written at the same
+                # step and sampled together; each particle must keep its own
+                # values (angular distance of its own seed position, conserved).
+                rel = [0.0, 1800.0, 10800.0, 12600.0, 21600.0, 32400.0, 43200.0, 54000.0]
+                lons = [0.5, 1.0, 0.0, -1.5, 2.0, -0.5, 1.5, -1.0]
+                lats = [45.0, 45.0, 46.0, 45.5, 44.5, 46.5, 45.8, 44.8]
+                seed["seeding"]["label"] = "S"
+                seed["points"] = Dict("lon_deg" => lons, "lat_deg" => lats, "depth_m" => fill(10.0, 8),
+                                      "release_time_s" => rel)
+                run_seeding(validate_parameters(seed, "seed"); verbose = false)
+                raw_s = deepcopy(raw)
+                raw_s["particles"]["labels"] = ["S"]
+                raw_s["advection"]["tracking_duration_s"] = 86400.0
+                run_advection(validate_parameters(raw_s, "advect"); verbose = false)
+                NCDataset("output/traj_S_m1.nc") do ds
+                    a = ds["angdist"].var[:, :]
+                    for i in 1:8
+                        exact = rad2deg(angular_distance(vortex, lons[i], lats[i]))
+                        @test abs(a[1, i] - exact) < 2e-3
+                        @test all(isfinite, a[:, i])
+                        @test maximum(abs, a[:, i] .- a[1, i]) < 5e-3
+                    end
+                    @test length(unique(round.(a[1, :]; digits = 2))) >= 6   # distinct values: a mix-up would show
+                end
                 # [tracers] locations: length, values, and the vertical dimension of NEMO files.
                 raw["tracers"]["locations"] = ["t", "w"]
                 @test_throws Enoch.ParameterError validate_parameters(raw, "advect")
