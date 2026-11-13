@@ -38,6 +38,12 @@ The files must cover the run: from the first record at or after 1999-01-01 to ab
 
     sbatch run_pilot.sbatch
 
+Outputs:
+- `work/`: filled configurations and the particle file.
+- `work/output/`: trajectories, about 58 GB. `work` can therefore be a link to SCRATCH.
+- `analysis/`: tables and maps, small.
+- `gpu_memory.log` and the Slurm files `enoch_pilot.o*`, `enoch_pilot.e*`.
+
 Settings are environment variables, for example `RELEASE_START=2001-01-01 sbatch run_pilot.sbatch`:
 
 | Variable | Default | Meaning |

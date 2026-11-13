@@ -9,7 +9,8 @@
 #     data/mesh_mask_MED12_adriatic.nc
 #     data/001ENS04_5d_*_grid{U,V,W,T}_.nc       (all years, or at least the run period)
 #     sbatch run_pilot.sbatch
-# Outputs: work/ (configurations, particle file), output/ (trajectories),
+# Outputs: work/ (configurations, particle file; work/output/: trajectories,
+# about 58 GB, so work/ may be a link to SCRATCH),
 # analysis/ (tables, maps), gpu_memory.log.
 #
 # Settings (environment variables, defaults below), e.g.
@@ -70,7 +71,7 @@ read T0 T1 DURATION TRACK < <($JULIA start_time.jl "$RELEASE_START" "$RELEASE_DA
 [ -n "$TRACK" ] || { echo "start_time.jl failed (see the error file)"; exit 1; }
 echo "T0 = $T0 s, T1 = $T1 s, duration = $DURATION s, tracking = $TRACK s, $NPART particles, member $M3"
 
-mkdir -p work output analysis
+mkdir -p work/output analysis
 sed -e "s/@T0@/$T0/" -e "s/@T1@/$T1/" -e "s/@NPART@/$NPART/" seed_pilot.toml > work/seed_pilot.toml
 sed -e "s/@T0@/$T0/" -e "s/@DURATION@/$DURATION/" -e "s/@TRACK@/$TRACK/" \
     -e "s/@MEMBER@/$MEMBER/" -e "s/@DEVICE@/$DEVICE/" advect_pilot.toml > work/advect_pilot.toml
@@ -88,10 +89,10 @@ date
 timed julia -t $THREADS $ENOCH_DIR/bin/enoch.jl advect work/advect_pilot.toml
 [ -n "$MONITOR" ] && kill $MONITOR
 date
-ls -l output/traj_po_m${M3}.nc
+ls -l work/output/traj_po_m${M3}.nc
 
 if [ "$ANALYSE" = 1 ]; then
-    timed julia -t $THREADS --project=$ENOCH_PROJECT analyse_pilot.jl output/traj_po_m${M3}.nc \
+    timed julia -t $THREADS --project=$ENOCH_PROJECT analyse_pilot.jl work/output/traj_po_m${M3}.nc \
         data/mesh_mask_MED12_adriatic.nc analysis
     [ -f gpu_memory.log ] && echo "GPU memory used (max): $(awk -F', ' '{print $2}' gpu_memory.log | sort -n | tail -1)"
     date

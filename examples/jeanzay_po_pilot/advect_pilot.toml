@@ -59,7 +59,7 @@ locations = ["t", "t", "w"]
 device = "@DEVICE@"
 
 [output]
-directory = "output"
+directory = "work/output"      # trajectories (about 58 GB): under work/, e.g. a link to SCRATCH
 output_interval_s = 86400.0  # daily
 precision = "float32"
 overwrite = true
