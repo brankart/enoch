@@ -42,8 +42,9 @@ the order of their names (i.e. of their dates).
 2. From the run directory:
    `sbatch $HOME/github/enoch/examples/jeanzay_po/run_po_test.sbatch`.
    The script reads the time of the first record, writes the configurations
-   to `work/` (`@T0@` and `@DEVICE@` replaced), seeds, advects on the CPU
-   (`work/cpu/`) and on the GPU (`work/cuda/`), and compares the two.
+   to `work/` (`@T0@` and `@DEVICE@` replaced), seeds, advects on the GPU
+   (`work/cuda/`, first, so that a CUDA failure stops the job early) and on
+   the CPU (`work/cpu/`), and compares the two.
 
 ## What to look at
 

@@ -52,7 +52,8 @@ done
 
 date
 $JULIA $ENOCH_DIR/bin/enoch.jl seed work/seed_po.toml
-for device in cpu cuda; do
+# GPU first: a failure of the CUDA kernels shows up within minutes.
+for device in cuda cpu; do
     date
     /usr/bin/time -f "%e s elapsed, %M kB max resident" \
         julia -t $THREADS $ENOCH_DIR/bin/enoch.jl advect work/advect_po_$device.toml
