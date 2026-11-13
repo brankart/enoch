@@ -2,13 +2,13 @@
 # for TRACK_DAYS days (5 years: 1826 days, a whole number of output intervals).
 # Same physics as examples/jeanzay_po (validated CPU/GPU in Jean Zay job
 # 138584). Template: run_pilot.sbatch replaces the placeholders (names
-# between at signs) and writes work/advect_pilot.toml:
+# between at signs) and writes PILOT_WORK/advect_pilot.toml:
 #   T0        start of the run = start of the releases
 #   DURATION  release period + tracking duration (s)
 #   TRACK     tracking duration of each particle (s)
 #   MEMBER    ensemble member
 #   DEVICE    cuda (Jean Zay) or cpu (local test)
-#   WORK      working directory (default work; work/mNNN for the ensemble pilot)
+#   WORK      working directory: $PILOT_WORK (default work; work/mNNN for the ensemble pilot)
 
 [input]
 grid_file = "data/mesh_mask_MED12_adriatic.nc"

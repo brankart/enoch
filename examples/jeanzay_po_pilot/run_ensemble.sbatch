@@ -39,9 +39,12 @@ HERE=${SLURM_SUBMIT_DIR:-$PWD}
 export MEMBER=${SLURM_ARRAY_TASK_ID:-${MEMBER:-1}}
 M3=$(printf "%03d" "$MEMBER")
 export NPART=${NPART:-100000}
-export WORK=${WORK:-work/m$M3}
-export ANALYSIS=${ANALYSIS:-analysis/m$M3}
-export GPULOG=${GPULOG:-$ANALYSIS/gpu_memory.log}
+# Per-member directories, always set here: inherited values would make all
+# members share the same files. (Not WORK: Jean Zay sets $WORK to the WORK
+# file system, which made all members write there in job 160530.)
+export PILOT_WORK=work/m$M3
+export PILOT_ANALYSIS=analysis/m$M3
+export PILOT_GPULOG=$PILOT_ANALYSIS/gpu_memory.log
 # RELEASE_START, RELEASE_DAYS, TRACK_DAYS, DEVICE, ANALYSE, ENOCH_DIR,
 # ENOCH_PROJECT: as in run_pilot.sbatch (same defaults).
 exec bash "$HERE/run_pilot.sbatch"

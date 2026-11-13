@@ -59,9 +59,9 @@ Settings are environment variables, for example `RELEASE_START=2001-01-01 sbatch
 | `ANALYSE` | 1 | 0: advection only |
 | `ENOCH_DIR` | `$HOME/github/enoch` | EnOCH repository |
 | `ENOCH_PROJECT` | `$ENOCH_DIR/envs/cuda` | Julia environment (see `examples/jeanzay_po/setup_cuda_env.sh`) |
-| `WORK` | `work` | configurations, particle file, `output/` (trajectories) |
-| `ANALYSIS` | `analysis` | analysis results |
-| `GPULOG` | `gpu_memory.log` | GPU memory, sampled every minute |
+| `PILOT_WORK` | `work` | configurations, particle file, `output/` (trajectories) |
+| `PILOT_ANALYSIS` | `analysis` | analysis results |
+| `PILOT_GPULOG` | `gpu_memory.log` | GPU memory, sampled every minute |
 
 The period 1987–1995 covers the Eastern Mediterranean Transient, when Adriatic deep-water formation was not typical; 1999 is after it.
 
