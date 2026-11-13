@@ -13,6 +13,8 @@ module load julia/1.12.5 cuda/12.6.3
 export JULIA_DEPOT_PATH=$HOME/.julia
 ENOCH_DIR=$HOME/github/enoch
 cd $ENOCH_DIR
+# No precompilation before the CUDA preference is set (it would be done twice).
+export JULIA_PKG_PRECOMPILE_AUTO=0
 julia --project=envs/cuda -e 'using Pkg; Pkg.develop(path="."); Pkg.add(["CUDA", "KernelAbstractions", "Adapt", "NCDatasets"])'
 # Use the toolkit of the module (written to envs/cuda/LocalPreferences.toml).
 julia --project=envs/cuda -e 'using CUDA; CUDA.set_runtime_version!(local_toolkit = true)'
