@@ -5,11 +5,12 @@
 # the advection of the members:
 #     sbatch run_connectivity.sbatch                 # members 1-10
 #     sbatch --array=4 run_connectivity.sbatch       # one member
-# Output: connectivity/conn_po_mNNN.nc, enoch_conn.o<job>_<N>.
+# Output: work/connectivity/conn_po_mNNN.nc (work -> SCRATCH; the job stops
+# if the output directory is in HOME, unless ALLOW_HOME=1), enoch_conn.o<job>_<N>.
 #
-# Expected per member (estimate, report-ICONNECT2a; not measured on Jean
-# Zay): reading lon, lat, depth and voavt (Float32, about 137 GB) and about
-# 10^10 segments; a few tens of minutes on 40 cores. Memory: below 20 GB.
+# Measured per member (job 184978, member 1, 40 cores): 1908 s for the
+# whole connectivity step (reading lon, lat, depth and voavt, Float32, about
+# 137 GB; 9 destinations); counts by destination cell 0.66 GB, one pass.
 #SBATCH --job-name=enoch_conn
 #SBATCH --account=egi@cpu
 #SBATCH --array=1-10
@@ -18,7 +19,7 @@
 #SBATCH --cpus-per-task=40
 #SBATCH --hint=nomultithread
 #SBATCH --qos=qos_cpu-t3
-#SBATCH --time=04:00:00
+#SBATCH --time=02:00:00
 #SBATCH --output=enoch_conn.o%A_%a
 #SBATCH --error=enoch_conn.e%A_%a
 
@@ -34,6 +35,17 @@ if command -v module > /dev/null 2>&1; then
     export JULIA_DEPOT_PATH=$HOME/.julia
 fi
 (cd "$ENOCH_DIR" && git log -1 --format="EnOCH commit %h (%cd)" 2>/dev/null) || true
+# Output: the directory of [output] in connectivity_full.toml, not in HOME
+# (small quota; job 184978 wrote there).
+OUT_DIR=$(awk -F'"' '/^directory *=/ {print $2; exit}' connectivity_full.toml)
+[ -n "$OUT_DIR" ] || { echo "no [output] directory in connectivity_full.toml"; exit 1; }
+mkdir -p "$OUT_DIR"
+OUT_REAL=$(cd "$OUT_DIR" && pwd -P)
+HOME_REAL=$(cd "$HOME" && pwd -P)
+case "$OUT_REAL/" in
+    "$HOME_REAL"/*) [ "${ALLOW_HOME:-0}" = 1 ] || { echo "output directory $OUT_REAL is in HOME: make work a link to SCRATCH (or ALLOW_HOME=1)"; exit 1; } ;;
+esac
+echo "output directory: $OUT_REAL"
 date
 /usr/bin/time -f "%e s elapsed, %M kB max resident" \
     julia --project="$ENOCH_PROJECT" -t "${SLURM_CPUS_PER_TASK:-4}" "$ENOCH_DIR/bin/enoch.jl" \

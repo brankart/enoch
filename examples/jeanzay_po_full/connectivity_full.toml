@@ -37,7 +37,7 @@ max_memory_gb = 16.0
 block_memory_mb = 512
 
 [output]
-directory = "connectivity"
+directory = "work/connectivity"   # work -> SCRATCH (checked by run_connectivity.sbatch)
 prefix = "conn"
 deflate_level = 1
 overwrite = false

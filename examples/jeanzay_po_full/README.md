@@ -119,7 +119,8 @@ and entries below 400 m by year). The thresholds and the Otranto polygon
     sbatch run_connectivity.sbatch                 # members 1-10, CPU, 40 cores each
     sbatch --array=4 run_connectivity.sbatch       # one member
 
-- **Output:** `connectivity/conn_po_mNNN.nc`:
+- **Output:** `work/connectivity/conn_po_mNNN.nc` (on SCRATCH through the
+  `work` link; the job stops if this directory is in HOME):
   - `event_<name>` (release, delay) with 5-day bins;
   - for `deep600_winter` and `otranto_deep`, `event_period_<name>` by
     winter;
@@ -133,9 +134,9 @@ and entries below 400 m by year). The thresholds and the Otranto polygon
     than 5 years.
 - **No cell maps** (`destination = "none"`): at 5-day bins over 41 years
   they would need 48 GB per member.
-- **Cost (estimate, not measured on Jean Zay):** reading lon, lat, depth
-  and voavt (Float32, about 137 GB per member; `time` is not read) and
-  about 10¹⁰ segments: a few tens of minutes on 40 cores; memory below
-  20 GB.
+- **Cost (measured, job 184978, member 1, 40 cores):** 1908 s for the
+  whole step, reading lon, lat, depth and voavt (Float32, about 137 GB per
+  member; `time` is not read); counts by destination cell 0.66 GB, one
+  pass. Time limit 2 h.
 - **Local check:** `connectivity_full.toml` with the 5-day local test run
   (above), by setting `max_delay_s` to the tracking of that test.
