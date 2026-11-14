@@ -108,11 +108,13 @@ This gives 4000 particles. Those released in the last 2 days of releases end `ac
 
 `connectivity_full.toml` counts, from the trajectory files of each member,
 destinations defined by conditions (`docs/src/connectivity.md`,
-ICONNECT2a): first passage below 200, 400 and 600 m, below 600 m in each
-winter (December–April, winters from 1 August), Kv > 0.1 m²/s (with the map
-of where it is first met), and the Otranto area (entries below 400 m, by
-year). The thresholds and the Otranto polygon (`otranto.txt`) are examples
-to adjust.
+ICONNECT2a): first passage into the depth bands 80–200, 200–400,
+400–600 m and below 600 m (with the map of where it happens and the
+fraction of particles in each band by age), below 600 m in each winter
+(December–April, winters from 1 August), Kv > 1 m²/s (fraction by age),
+Kv > 1 m²/s below 200 m (with its map), and the Otranto area (first entry,
+and entries below 400 m by year). The thresholds and the Otranto polygon
+(`otranto.txt`) are examples to adjust.
 
     sbatch run_connectivity.sbatch                 # members 1-10, CPU, 40 cores each
     sbatch --array=4 run_connectivity.sbatch       # one member
@@ -121,10 +123,12 @@ to adjust.
   - `event_<name>` (release, delay) with 5-day bins;
   - for `deep600_winter` and `otranto_deep`, `event_period_<name>` by
     winter;
-  - `holds_deep600`, the particles below 600 m by age;
-  - `map_first_convection_b1`;
-  - a per-particle table of the first event of each destination (time,
-    lon, lat, depth; per winter with the reset), with
+  - `holds_<name>`, the particles for which the condition holds by age
+    (depth bands, `mixing`, `deep_mixing`);
+  - `map_first_<name>_b1` (depth bands and `deep_mixing`), the cell of
+    the first event, by release bin;
+  - a per-particle table of the first event of each destination except
+    `mixing` (time, lon, lat, depth; per winter with the reset), with
     `particle_followed_until` for the releases of 2016–2017 tracked less
     than 5 years.
 - **No cell maps** (`destination = "none"`): at 5-day bins over 41 years
