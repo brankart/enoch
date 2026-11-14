@@ -25,7 +25,7 @@
 set -e
 MEMBER=${SLURM_ARRAY_TASK_ID:-${MEMBER:-1}}
 ENOCH_DIR=${ENOCH_DIR:-$HOME/github/enoch}
-ENOCH_PROJECT=${ENOCH_PROJECT:-$ENOCH_DIR/envs/cuda}   # any environment with Enoch (no GPU used)
+export ENOCH_PROJECT=${ENOCH_PROJECT:-$ENOCH_DIR/envs/cuda}   # read by bin/enoch.jl; any environment with Enoch (no GPU used)
 HERE=${SLURM_SUBMIT_DIR:-$PWD}
 cd "$HERE"
 if command -v module > /dev/null 2>&1; then
