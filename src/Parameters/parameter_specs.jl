@@ -65,16 +65,22 @@ Complete description of the parameter file of one tool.
 - `checks`: functions `params -> nothing | String` applied after individual
   validation, for constraints involving several parameters. A returned string
   is an error message.
+- `free_sections`: `section_name => description` of tables whose keys are
+  chosen by the user (e.g. `[destinations]`: one entry per destination name).
+  Their content is passed unchanged (`Dict{String, Any}`, empty when absent)
+  and is validated by the `checks`.
 """
 struct ParameterSchema
     name :: String
     description :: String
     sections :: Vector{Pair{String, Vector{ParameterSpec}}}
     checks :: Vector{Function}
+    free_sections :: Vector{Pair{String, String}}
 end
 
-ParameterSchema(name, description, sections; checks = Function[]) =
-    ParameterSchema(String(name), String(description), sections, checks)
+ParameterSchema(name, description, sections; checks = Function[], free_sections = Pair{String, String}[]) =
+    ParameterSchema(String(name), String(description), sections, checks,
+                    Pair{String, String}[String(first(p)) => String(last(p)) for p in free_sections])
 
 const PARAMETER_SCHEMAS = Dict{String, ParameterSchema}()
 

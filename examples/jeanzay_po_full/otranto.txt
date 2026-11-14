@@ -1,0 +1,6 @@
+# Otranto Strait area (approximate example, lon lat in degrees): to check on
+# the MED12 grid. The area is the set of ocean cells whose T point is inside.
+18.3 40.15
+19.9 40.15
+19.9 40.6
+18.3 40.6

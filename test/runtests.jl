@@ -20,4 +20,5 @@ using Enoch
     include("test_model_kv.jl")
     include("test_devices.jl")
     include("test_connectivity.jl")
+    include("test_conditions.jl")
 end

@@ -509,14 +509,16 @@ overwrite = true
 
 | Parameter | Type | Default | Units | Allowed values or bounds | Description |
 |---|---|---|---|---|---|
-| `destination` | string | `"cells"` |  | `"cells"` | destinations: disjoint blocks of model cells |
-| `cell_block` | list of integers | `[1]` |  | 1 to 10000 | block sizes n, counted in one pass: destination = block of n × n model T cells (ocean cells only); e.g. [1, 3, 10]; output variables \*_b&lt;n&gt; |
+| `destination` | string | `"cells"` |  | `"cells"`, `"none"` | cell destinations: disjoint blocks of model cells (first_arrival_b&lt;n&gt;), or none (only the destinations of [destinations]) |
+| `cell_block` | list of integers | `[1]` |  | 1 to 10000 | block sizes n, counted in one pass: destination = block of n × n model T cells (ocean cells only); e.g. [1, 3, 10]; output variables \*_b&lt;n&gt; (also the cells of the maps of [destinations]) |
 | `detection` | string | `"segments"` |  | `"segments"`, `"points"` | segments: cells crossed between two observations (straight in grid index space, uniform in time); points: cells of the observed positions only |
 | `release_bin_s` | real | `432000.0` | s | 1.0e-6 to 1.0e12 | width of the release bins (multiple of the advection time step) |
 | `delay_bin_s` | real | `432000.0` | s | 1.0e-6 to 1.0e12 | width of the delay bins |
 | `max_delay_s` | real | `1.5552e7` | s | 1.0e-6 to 1.0e12 | maximum delay (multiple of delay_bin_s, at most the tracking duration) |
 | `occupancy` | boolean | `false` |  |  | also count the particles in each destination at ages k × delay_bin_s (delay_bin_s multiple of the output interval) |
 | `max_segment_cells` | integer | `50` |  | 1 to 1000000 | segments crossing more cells are not followed (implausible jump: corrupted input), and counted |
+| `max_memory_gb` | real | `16.0` | GB | 1.0e-6 to 1000000 | memory for the counts by destination cell (cells, occupancy, maps): the release bins are processed in groups that fit, each written when complete (error if one release bin does not fit) |
+| `block_memory_mb` | integer | `512` | MB | 1 to 1000000 | memory of the particles read at once (positions and variables of all observations up to max_delay_s, as stored) |
 
 **`[output]`**
 
@@ -526,6 +528,16 @@ overwrite = true
 | `prefix` | string | `"conn"` |  |  | prefix of the output file names |
 | `deflate_level` | integer | `1` |  | 0 to 9 | NetCDF compression level (counts are mostly zeros) |
 | `overwrite` | boolean | `false` |  |  | overwrite existing output files |
+
+**`[destinations]`** (optional; keys chosen by the user)
+
+Destinations defined by a condition, one per name: name = "condition", or name = { condition = "...", map = "none"\|"arrival"\|"first", reset = "none"\|"year"\|"month", year_start = "MM-DD", count = "first"\|"entries", occupancy = false, table = true }.  
+Condition: comparisons (&lt; &lt;= &gt; &gt;=) of lon, lat, depth, age_days, year, month, doy or a tracer of the trajectory files with a number; 'variable in [a, b]'; 'month in {12, 1, 2}'; 'in &lt;area&gt;'; combined with and, or, not, parentheses.  
+Example: depth600 = "depth &gt; 600"; deep_winter = { condition = "depth &gt; 600 and month in {12, 1, 2, 3, 4}", reset = "year", year_start = "08-01" }.  
+
+**`[areas]`** (optional; keys chosen by the user)
+
+Areas for 'in &lt;area&gt;': name = "polygon file" (one 'lon lat' per line) or name = [[lon, lat], ...]; an area is the set of ocean cells whose T point is inside the polygon.  
 
 <!-- END GENERATED: connectivity -->
 

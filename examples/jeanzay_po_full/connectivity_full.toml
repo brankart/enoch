@@ -1,0 +1,59 @@
+# Po full experiment (SIMUMED4a, Jean Zay job 164911): destinations defined
+# by conditions (ICONNECT2a), from the trajectory files of each member.
+# Run: run_connectivity.sbatch (CPU, one task per member).
+#
+# The thresholds and areas below are examples to adjust: the deep-water
+# definition is still your decision. The Otranto polygon is approximate
+# (check it on the grid: an area is the set of ocean cells whose T point is
+# inside the polygon).
+#
+# Bins: 5-day release bins over the run (3031 bins) and 5-day delay bins
+# up to 5 years (365 bins). Releases of 2016–2017 are tracked for less than
+# 5 years: they are counted in `incomplete`, and their per-particle table
+# gives `particle_followed_until`.
+# No cell destination (destination = "none"): dense first-arrival maps at
+# 5-day bins over 41 years would need 48 GB per member (report-ICONNECT2 §5).
+
+[input]
+trajectory_files = "work/m{member}/output/traj_{label}_m{member}.nc"
+grid_file = "data/mesh_mask_MED12_adriatic.nc"
+grid_type = "curvilinear"
+
+[ensemble]
+members = [1]                 # replaced by --member in run_connectivity.sbatch
+member_digits = 3
+
+[particles]
+labels = ["po"]
+
+[connectivity]
+destination = "none"          # only the destinations below
+cell_block = [1]              # cells of the map of 'convection' (102 x 106 model cells)
+detection = "segments"
+release_bin_s = 432000.0      # 5 days
+delay_bin_s = 432000.0        # 5 days
+max_delay_s = 157680000.0     # 1825 days (365 delay bins; tracking 1826 days)
+max_memory_gb = 16.0
+block_memory_mb = 512
+
+[output]
+directory = "connectivity"
+prefix = "conn"
+deflate_level = 1
+overwrite = false
+
+# One entry per destination (name = condition, or a table with options).
+[destinations]
+deep200 = "depth > 200"
+deep400 = "depth > 400"
+deep600 = { condition = "depth > 600", occupancy = true }          # + fraction below 600 m by age
+# First passage below 600 m in each winter (Dec–Apr), winters counted from 1 August.
+deep600_winter = { condition = "depth > 600 and month in {12, 1, 2, 3, 4}", reset = "year", year_start = "08-01" }
+# Mixing along the trajectory (Kv of the 5-day means at the particle), where first met.
+convection = { condition = "voavt > 0.1", map = "first" }
+# Crossings of the Otranto area below 400 m, each entry counted, by year.
+otranto_deep = { condition = "in otranto and depth > 400", count = "entries", reset = "year", year_start = "08-01" }
+otranto = "in otranto"
+
+[areas]
+otranto = "otranto.txt"

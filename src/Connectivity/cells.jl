@@ -164,3 +164,53 @@ function segment_cells(f, c::DestinationCells, u0, v0, u1, v1; max_cells = 50)
     end
     return true
 end
+
+"""Cell (i, j) and the fractions [s_in, s_out] of a segment inside it (`segment_pieces!`)."""
+const CellPiece = Tuple{Int, Int, Float64, Float64}
+
+"""
+    segment_jump(u0, v0, u1, v1, max_cells) -> Bool
+
+True if the segment crosses more than `max_cells` cell boundaries (or has a
+non-finite end): an implausible jump that `segment_cells` does not follow.
+"""
+@inline function segment_jump(u0, v0, u1, v1, max_cells)
+    (isfinite(u0) && isfinite(v0) && isfinite(u1) && isfinite(v1)) || return true
+    x0, y0, x1, y1 = u0 + 0.5, v0 + 0.5, u1 + 0.5, v1 + 0.5
+    abs(x1 - x0) + abs(y1 - y0) > max_cells + 2 && return true
+    return abs(floor(Int, x1) - floor(Int, x0)) + abs(floor(Int, y1) - floor(Int, y0)) > max_cells
+end
+
+"""
+    segment_pieces!(pieces, u0, v0, u1, v1) -> pieces   (pieces::Vector{CellPiece})
+
+All model cells crossed by the segment (u0, v0) → (u1, v1), in order, as
+`(i, j, s_in, s_out)`: cell (i, j) (possibly land or outside the grid: check
+with `checked_ocean_cell`) holds the segment for s ∈ [s_in, s_out]. Same
+traversal as `segment_cells`; a zero-length segment gives one piece [0, 1].
+The caller checks `segment_jump` first.
+"""
+function segment_pieces!(pieces::Vector{CellPiece}, u0, v0, u1, v1)
+    empty!(pieces)
+    x0, y0, x1, y1 = u0 + 0.5, v0 + 0.5, u1 + 0.5, v1 + 0.5
+    i, j = floor(Int, x0), floor(Int, y0)
+    n = abs(floor(Int, x1) - i) + abs(floor(Int, y1) - j)
+    dx, dy = x1 - x0, y1 - y0
+    si, sj = dx > 0 ? 1 : -1, dy > 0 ? 1 : -1
+    tx = dx == 0 ? Inf : (dx > 0 ? (i + 1 - x0) : (x0 - i)) / abs(dx)
+    ty = dy == 0 ? Inf : (dy > 0 ? (j + 1 - y0) : (y0 - j)) / abs(dy)
+    ddx, ddy = dx == 0 ? Inf : 1 / abs(dx), dy == 0 ? Inf : 1 / abs(dy)
+    s_in = 0.0
+    for _ in 1:n
+        if tx < ty
+            s = tx; ni, nj = i + si, j; tx += ddx
+        else
+            s = ty; ni, nj = i, j + sj; ty += ddy
+        end
+        s = clamp(s, s_in, 1.0)
+        push!(pieces, (i, j, s_in, s))
+        i, j, s_in = ni, nj, s
+    end
+    push!(pieces, (i, j, s_in, 1.0))
+    return pieces
+end

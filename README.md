@@ -30,13 +30,16 @@ Core code in Julia; visualization tools in Python (`visualization/`).
   per label and member);
 - connectivity counts (`enoch connectivity`): first arrival of the particles
   in destination cells, by release bin and delay bin, and optionally
-  occupancy at given ages ([docs/src/connectivity.md](docs/src/connectivity.md));
+  occupancy at given ages; destinations defined by conditions on depth,
+  tracers, areas (polygons), age and calendar, with per-period counts, maps
+  and a per-particle table of the first events
+  ([docs/src/connectivity.md](docs/src/connectivity.md));
 - the analytic axisymmetric vortex test case and its accuracy check;
 - Python figures: trajectory maps (members as small multiples, coloured by
   release site or tracer) and animations (`visualization/`).
 
 Not yet available: ensemble and online connectivity diagnostics,
-transition matrices, Kv read from model files, MPI (one member over several
+transition matrices, MPI (one member over several
 nodes).
 
 ## Installation

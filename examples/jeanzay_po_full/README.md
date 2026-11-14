@@ -103,3 +103,35 @@ With the 10-day 1979 files in `data/` (5 model days):
         SLURM_ARRAY_TASK_ID=1 bash run_full.sbatch
 
 This gives 4000 particles. Those released in the last 2 days of releases end `active`, observed until the end of the files.
+
+## Connectivity by condition (after the runs)
+
+`connectivity_full.toml` counts, from the trajectory files of each member,
+destinations defined by conditions (`docs/src/connectivity.md`,
+ICONNECT2a): first passage below 200, 400 and 600 m, below 600 m in each
+winter (December–April, winters from 1 August), Kv > 0.1 m²/s (with the map
+of where it is first met), and the Otranto area (entries below 400 m, by
+year). The thresholds and the Otranto polygon (`otranto.txt`) are examples
+to adjust.
+
+    sbatch run_connectivity.sbatch                 # members 1-10, CPU, 40 cores each
+    sbatch --array=4 run_connectivity.sbatch       # one member
+
+- **Output:** `connectivity/conn_po_mNNN.nc`:
+  - `event_<name>` (release, delay) with 5-day bins;
+  - for `deep600_winter` and `otranto_deep`, `event_period_<name>` by
+    winter;
+  - `holds_deep600`, the particles below 600 m by age;
+  - `map_first_convection_b1`;
+  - a per-particle table of the first event of each destination (time,
+    lon, lat, depth; per winter with the reset), with
+    `particle_followed_until` for the releases of 2016–2017 tracked less
+    than 5 years.
+- **No cell maps** (`destination = "none"`): at 5-day bins over 41 years
+  they would need 48 GB per member.
+- **Cost (estimate, not measured on Jean Zay):** reading lon, lat, depth
+  and voavt (Float32, about 137 GB per member; `time` is not read) and
+  about 10¹⁰ segments: a few tens of minutes on 40 cores; memory below
+  20 GB.
+- **Local check:** `connectivity_full.toml` with the 5-day local test run
+  (above), by setting `max_delay_s` to the tracking of that test.

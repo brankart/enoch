@@ -45,6 +45,8 @@ function validate_parameters(raw::AbstractDict, schema; source = "<dict>")
     schema = parameter_schema(schema)
     errors = String[]
     section_names = [first(s) for s in schema.sections]
+    free_names = [first(s) for s in schema.free_sections]
+    append!(section_names, free_names)
 
     for (section, value) in raw
         if !(section in section_names)
@@ -80,6 +82,11 @@ function validate_parameters(raw::AbstractDict, schema; source = "<dict>")
             end
         end
         params[section] = values
+    end
+    for section in free_names
+        given = get(raw, section, Dict{String, Any}())
+        given isa AbstractDict || continue
+        params[section] = Dict{String, Any}(String(k) => v for (k, v) in given)
     end
 
     # Cross-parameter checks only make sense on individually valid parameters.
@@ -176,6 +183,13 @@ function describe_parameters(io::IO, schema)
             end
         end
     end
+    for (section, description) in schema.free_sections
+        println(io)
+        println(io, "# [", section, "]  (optional; keys chosen by the user)")
+        for line in split(description, "\n")
+            println(io, "# ", line)
+        end
+    end
     return nothing
 end
 
@@ -220,6 +234,14 @@ function parameter_reference_markdown(io::IO, schema)
             units = isempty(spec.units) ? "" : spec.units
             println(io, "| `", spec.name, "` | ", PARAMETER_TYPE_NAMES[spec.type], " | ", default, " | ",
                     units, " | ", admissible(spec), " | ", escape(spec.description), " |")
+        end
+    end
+    for (section, description) in schema.free_sections
+        println(io)
+        println(io, "**`[", section, "]`** (optional; keys chosen by the user)")
+        println(io)
+        for line in split(description, "\n")
+            println(io, escape(line), "  ")
         end
     end
     return nothing

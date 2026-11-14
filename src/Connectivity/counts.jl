@@ -39,28 +39,36 @@
 # arrivals, not with the grid (threads, and later the online computation).
 
 struct ConnectivityCounts
-    first_arrival :: Vector{Array{Int32, 4}}       # per level: (nbx, nby, nb, nd)
+    first_arrival :: Vector{Array{Int32, 4}}       # per level: (nbx, nby, nw, nd)
     occupancy :: Union{Nothing, Vector{Array{Int32, 4}}}
     released :: Vector{Int64}                      # (nb)
     lost :: Matrix{Int64}                          # (nb, nd)
     incomplete :: Vector{Int64}                    # (nb)
     rejected :: Base.RefValue{Int}                 # segments not followed (implausible jumps)
+    b0 :: Int                                      # first release bin of the window
+    nw :: Int                                      # release bins in the window
 end
 
 """
-    ConnectivityCounts(cells, nb, nd; occupancy = false)
+    ConnectivityCounts(cells, nb, nd; occupancy = false, window = 1:nb)
 
 Totals for the levels of `cells` (DestinationCells), nb release bins and
-nd delay bins.
+nd delay bins. The arrays by destination (`first_arrival`, `occupancy`)
+hold only the release bins of `window` (consecutive): bin b is at index
+b − first(window) + 1. Particles of other bins are ignored by
+`add_particle!` (they are counted with their own window: the release bins
+are processed in groups, written as each group is complete).
 """
-function ConnectivityCounts(cells::DestinationCells, nb, nd; occupancy = false)
-    new() = [zeros(Int32, l.nbx, l.nby, nb, nd) for l in cells.levels]
+function ConnectivityCounts(cells::DestinationCells, nb, nd; occupancy = false, window = 1:nb)
+    nw = length(window)
+    new() = [zeros(Int32, l.nbx, l.nby, nw, nd) for l in cells.levels]
     return ConnectivityCounts(new(), occupancy ? new() : nothing,
-                              zeros(Int64, nb), zeros(Int64, nb, nd), zeros(Int64, nb), Ref(0))
+                              zeros(Int64, nb), zeros(Int64, nb, nd), zeros(Int64, nb), Ref(0),
+                              first(window), nw)
 end
 
 struct CountBuffer
-    dims :: Vector{NTuple{4, Int}}         # per level: (nbx, nby, nb, nd) of the totals
+    dims :: Vector{NTuple{4, Int}}         # per level: (nbx, nby, nw, nd) of the totals
     arrivals :: Vector{Vector{Int}}        # per level: linear indices of first_arrival increments
     occupied :: Vector{Vector{Int}}        # per level: linear indices of occupancy increments
     occupancy :: Bool
@@ -68,14 +76,19 @@ struct CountBuffer
     lost :: Matrix{Int64}
     incomplete :: Vector{Int64}
     rejected :: Base.RefValue{Int}
+    b0 :: Int
+    nw :: Int
 end
 
-function CountBuffer(cells::DestinationCells, nb, nd; occupancy = false)
-    L = length(cells.levels)
-    return CountBuffer([(l.nbx, l.nby, nb, nd) for l in cells.levels], [Int[] for _ in 1:L],
+function CountBuffer(cells::DestinationCells, nb, nd; occupancy = false, window = 1:nb)
+    L, nw = length(cells.levels), length(window)
+    return CountBuffer([(l.nbx, l.nby, nw, nd) for l in cells.levels], [Int[] for _ in 1:L],
                        [Int[] for _ in 1:L], occupancy, zeros(Int64, nb), zeros(Int64, nb, nd),
-                       zeros(Int64, nb), Ref(0))
+                       zeros(Int64, nb), Ref(0), first(window), nw)
 end
+
+"""Release bin b in the window of the accumulator?"""
+@inline in_window(acc, b) = acc.b0 <= b < acc.b0 + acc.nw
 
 """Stamp arrays (one per level) for `add_particle!`."""
 new_stamps(cells::DestinationCells) = [zeros(Int, l.nbx, l.nby) for l in cells.levels]
@@ -136,12 +149,16 @@ end
     ParticlePath(lon, lat, time, nobs, release, status, time_lost, lon_lost, lat_lost)
 
 Observations of one particle (vectors over obs, NaN where absent) and its
-fate, as stored in a trajectory file.
+fate, as stored in a trajectory file. `time` is a vector of observation
+times, or `nothing`: observation k is then at release + (k − 1) Δ_obs
+(signed output interval), as the trajectory writer defines it (the `time`
+variable of the files holds exactly these values, so it need not be read).
+Positions may be Float32 (as stored); they are converted when used.
 """
-struct ParticlePath{V}
+struct ParticlePath{V, T}
     lon :: V
     lat :: V
-    time :: V
+    time :: T
     release :: Float64
     status :: Int8
     time_lost :: Float64
@@ -149,21 +166,29 @@ struct ParticlePath{V}
     lat_lost :: Float64
 end
 
+"""Time of observation k of `p` (Δ: signed output interval [s])."""
+@inline obs_time(p::ParticlePath{V, Nothing}, k, Δ) where {V} = p.release + (k - 1) * Δ
+@inline obs_time(p::ParticlePath, k, Δ) = Float64(@inbounds p.time[k])
+
 """
     add_particle!(acc, stamps, id, cells, grid, bins, path; detection = "segments",
-                  obs_interval_s, occupancy_every = 0, max_cells = 50)
+                  obs_interval_s, occupancy_every = 0, max_cells = 50, uv = nothing)
 
 Add one particle to the accumulator `acc` (`ConnectivityCounts` or
 `CountBuffer`). `stamps` (`new_stamps(cells)`) mark the destinations
 already reached by the particle `id` (> 0, distinct for each particle
-processed with these stamp arrays), at each level.
+processed with these stamp arrays), at each level. Particles released
+outside the window of release bins of `acc` are ignored. `uv`: the cell
+coordinates of the observations (two vectors), when already computed.
 """
 function add_particle!(acc, stamps, id, cells::DestinationCells, grid, bins::ConnectivityBins,
                        p::ParticlePath; detection = "segments", obs_interval_s, occupancy_every = 0,
-                       max_cells = 50)
+                       max_cells = 50, uv = nothing)
     b = release_bin(bins, p.release)
     (b == 0 || p.status == NOT_RELEASED) && return acc
+    in_window(acc, b) || return acc
     acc.released[b] += 1
+    bw = b - acc.b0 + 1                      # index in the arrays by destination
     release = p.release
     # (Variables of the closure are not assigned elsewhere in this function:
     # otherwise Julia boxes them, and the counting allocates at every cell.)
@@ -177,7 +202,7 @@ function add_particle!(acc, stamps, id, cells::DestinationCells, grid, bins::Con
             st = stamps[l]
             @inbounds st[I, J] == id && continue
             @inbounds st[I, J] = id
-            count_arrival!(acc, l, I, J, b, ad)
+            count_arrival!(acc, l, I, J, bw, ad)
         end
         return nothing
     end
@@ -185,12 +210,18 @@ function add_particle!(acc, stamps, id, cells::DestinationCells, grid, bins::Con
     nobs = length(p.lon)
     kmax = min(nobs, floor(Int, bins.max_delay_s / abs(obs_interval_s) + 1e-9) + 1)
     occupancy = occupancy_every > 0 && has_occupancy(acc)
+    cellwork = !isempty(levels)              # no cell destination: only released, lost, incomplete
     last = 0
     u0, v0, t0 = NaN, NaN, NaN
     for k in 1:kmax
-        @inbounds lon, lat, t = p.lon[k], p.lat[k], p.time[k]
+        @inbounds lon, lat = Float64(p.lon[k]), Float64(p.lat[k])
+        t = obs_time(p, k, obs_interval_s)
         (isfinite(lon) && isfinite(lat) && isfinite(t)) || break
-        u, v = cell_coordinates(grid, lon, lat)
+        if !cellwork
+            t0, last = t, k
+            continue
+        end
+        u, v = uv === nothing ? cell_coordinates(grid, lon, lat) : (@inbounds (uv[1][k], uv[2][k]))
         if detection == "points" || k == 1
             ci, cj = ocean_cell(cells, u, v)
             ci > 0 && reached(ci, cj, t)
@@ -203,7 +234,7 @@ function add_particle!(acc, stamps, id, cells::DestinationCells, grid, bins::Con
             if ci > 0 && ka <= bins.nd
                 for l in eachindex(levels)
                     I, J = block_index(levels[l].block, ci, cj)
-                    count_occupancy!(acc, l, I, J, b, ka)
+                    count_occupancy!(acc, l, I, J, bw, ka)
                 end
             end
         end
@@ -214,7 +245,7 @@ function add_particle!(acc, stamps, id, cells::DestinationCells, grid, bins::Con
         al = delay_bin(bins, abs(p.time_lost - release))
         al > 0 && (acc.lost[b, al] += 1)
         # Path from the last observation to the loss position (between observations).
-        if detection == "segments" && last > 0 && al > 0 && abs(p.time_lost - release) > abs(t0 - release)
+        if cellwork && detection == "segments" && last > 0 && al > 0 && abs(p.time_lost - release) > abs(t0 - release)
             u, v = cell_coordinates(grid, p.lon_lost, p.lat_lost)
             follow_segment!(reached, acc, cells, u0, v0, t0, u, v, p.time_lost, max_cells)
         end

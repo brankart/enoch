@@ -86,6 +86,8 @@ include("TestCases/vortex_check.jl")
 
 include("Connectivity/cells.jl")
 include("Connectivity/counts.jl")
+include("Connectivity/conditions.jl")
+include("Connectivity/destinations.jl")
 include("Diagnostics/uniformity.jl")
 
 include("Run/advect_run.jl")

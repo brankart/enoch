@@ -7,9 +7,15 @@
   label or all its parts (`--part`, `--parts`). They must have the layout
   `time(trajectory, obs)`.
 - **Output:** one file of counts per member and label.
+- **Two kinds of destinations**, in the same pass and the same file:
+  - **cells**: blocks of n × n model cells (`[connectivity] destination =
+    "cells"`, the default; below);
+  - **conditions**: named Boolean conditions on position, depth, tracers,
+    age, calendar and areas (`[destinations]`, `[areas]`; see
+    [Destinations defined by a condition](#destinations-defined-by-a-condition)).
+    With `destination = "none"`, only these are counted.
 - **Diagnostics planned for later:** ensemble diagnostics, transition
-  matrices between selected sources and destinations, and destinations
-  defined by tracers.
+  matrices between selected sources and destinations, online computation.
 
 ## Definitions
 
@@ -80,8 +86,8 @@
   10 × 10. Summing cell counts would overestimate the connectivity of
   3 × 3 blocks by about 3 times.
 - **To get coarser maps:** compute the block sizes needed in the same pass.
-  Regions of other shapes (polygons, coastline stretches) must also be
-  destinations during the computation. That option is postponed.
+  Regions of other shapes (polygons) must also be destinations during the
+  computation: use a destination `in <area>` (see below).
 
 ### Counts stored (no fractions, no confidence intervals)
 
@@ -120,10 +126,122 @@
   0.0. These segments are counted in `rejected_segments` and reported in a
   warning.
 
+## Destinations defined by a condition
+
+A destination can be the **fulfilment of a condition** instead of a cell:
+"the particle has gone below 600 m", "has met Kv > 0.1 m²/s", "has entered
+the Otranto area below 400 m in winter". Each has a name, used in the
+output variables.
+
+    [destinations]
+    deep600 = "depth > 600"
+    convection = { condition = "voavt > 0.1", map = "first" }
+    deep600_winter = { condition = "depth > 600 and month in {12, 1, 2, 3, 4}",
+                       reset = "year", year_start = "08-01" }
+    otranto_deep = { condition = "in otranto and depth > 400", count = "entries" }
+
+    [areas]
+    otranto = "otranto.txt"          # one "lon lat" per line; or [[lon, lat], ...]
+
+### Conditions
+
+    condition := or ;  or := and { "or" and } ;  and := unary { "and" unary }
+    unary     := "not" unary | "(" condition ")" | atom
+    atom      := "true" | variable op number | variable "in" "[" a "," b "]"
+               | "month" "in" "{" m1, m2, ... "}" | "in" area
+    op        := < | <= | > | >=
+
+| Variable | Meaning |
+|---|---|
+| `lon`, `lat` | position [degrees] |
+| `depth` | depth [m], positive down (as in the trajectory files) |
+| any variable (obs, trajectory) of the files | tracers sampled along the trajectories, e.g. `votemper`, `vosaline`, `voavt` (their units) |
+| `age_days` | time since the release [days] (\|t − release\| for backward runs) |
+| `year`, `month`, `doy` | calendar of the observation time (Gregorian, from the time units of the files; `doy` 1–366) |
+| `in <area>` | the particle is in an ocean cell of the area |
+
+- **Areas:** an area is the set of **ocean model cells whose T point lies
+  inside the polygon** (lon, lat; even–odd rule). Its resolution is one
+  model cell. An exact polygon test is postponed.
+- **No equality tests** (meaningless for real numbers); `in [a, b]` is a
+  closed interval.
+- **Errors are reported before any work:** syntax, unknown option,
+  undefined area (parameter check); a variable missing from the
+  trajectory files, an area with no ocean cell (at the start of the run).
+
+### Detection along the path
+
+- Between two observations, every numeric variable (lon, lat, depth,
+  tracers, age) is taken as **linear in time**, as the position on the
+  straight segment of the cell traversal.
+  - A comparison then holds on one interval of the segment.
+  - Calendar variables are piecewise constant (pieces bounded by the
+    calendar boundaries crossed).
+  - `in area` holds on the pieces of the segment inside the cells of the
+    area (cell traversal).
+  - `and`, `or`, `not` are the intersection, union and complement of these
+    interval sets. The first point of the result gives the time and place
+    of fulfilment. This is exact for the linear path.
+- **Limits:**
+  - An extremum between two observations is missed (e.g. a short excursion
+    below 600 m, a Kv spike). Online evaluation at every time step would
+    remove this for position conditions.
+  - A tracer value NaN (masked) makes a comparison false on the segment.
+  - `voavt` along the trajectories comes from the 5-day means of the model:
+    a threshold detects persistent mixing, not single convective events.
+- **Path to the loss position:** followed, as for the cells, for conditions
+  on position, depth (`depth_lost`), age and calendar only. Tracers are not
+  known there.
+- **`detection = "points"`:** conditions tested at the observations only.
+
+### Options of a destination
+
+| Option | Values (default first) | Meaning |
+|---|---|---|
+| `count` | `"first"`, `"entries"` | first fulfilment (including the release, delay 0, if the condition holds there), or every passage false → true (a state holding at the release is not an entry) |
+| `reset` | `"none"`, `"year"`, `"month"` | with a reset, the first fulfilment (or entry) is counted again in each period: hydrological year from `year_start` (MM-DD, default 01-01), or calendar month. Forward runs only |
+| `map` | `"none"`, `"first"`, `"arrival"` | `first`: cell (block) where each event occurs; `arrival`: first entry in each cell (block) while the condition holds (needs `count = "first"`, no reset). Block sizes: `cell_block` |
+| `occupancy` | `false`, `true` | particles for which the condition holds at age a·Δdt (observations) |
+| `table` | `true`, `false` | per-particle table of the first event (per period with `reset`) |
+
+### Output variables of a destination `<name>`
+
+| Variable | Dimensions (Julia order) | Meaning |
+|---|---|---|
+| `event_<name>` | (release, delay) Int32 | events (first fulfilments, or entries) of particles of release bin b in delay bin a |
+| `event_period_<name>`, `period_<name>_start` | (release, period_<name>) | the same by period of the event (with `reset`; exact period) |
+| `holds_<name>` | (release, delay) | (occupancy) particles for which the condition holds at age `delay_end` |
+| `map_first_<name>_b<n>` | (x_b<n>, y_b<n>, release) | (map = first) events by destination cell block; the sum over cells = `event_<name>` summed over delay (events inside the grid's ocean cells) |
+| `map_arrival_<name>_b<n>` | (x_b<n>, y_b<n>, release, delay) | (map = arrival) first entry in the block while the condition holds |
+| `<name>_time`, `<name>_lon`, `<name>_lat`, `<name>_depth` | (particle) or (slot_<name>, particle) | (table) time and place of the first event; with `reset`, slot j is the period period(release) + j − 1; NaN: none |
+| `particle_trajectory`, `particle_release_time`, `particle_status`, `particle_followed_until` | (particle) | (table) the particles of the files, in file order; followed until the last observation within `max_delay_s`, or the loss |
+
+- The fractions are `event / released` per release bin or source window, as
+  for the cells. `incomplete` gives the particles cut by the end of the run
+  (their later events are missing). With the per-particle table, the
+  censoring can be handled exactly: a particle can only have an event before
+  `particle_followed_until`.
+- **Exact aggregations:** over release bins, delay bins and periods; the
+  per-particle table allows any other binning or window.
+
 ## Algorithm and cost
 
-- **Reading:** the particles of each file are read in blocks of 65 536.
-  Each block is split among the threads, by release time.
+- **Reading:** the particles of each file are read in blocks; the block
+  size follows from `block_memory_mb` (default 512 MB: positions and
+  condition variables of all observations up to `max_delay_s`, as stored,
+  e.g. Float32; at most 65 536 particles). The `time` variable is not
+  read: observation k is at release + (k − 1) Δ_obs, which is exactly what
+  the files hold. Each block is split among the threads, by release time.
+- **Groups of release bins:** the counts by destination cell (`first_arrival`,
+  `occupancy`, the maps) are dense arrays. Their memory per release bin is
+  computed at the start; the release bins are processed in groups that fit
+  in `max_memory_gb` (default 16), and each group is written as soon as it
+  is complete. The particles of a group are read from the first to the last
+  particle of its bins: with files ordered by release time, as written by
+  `enoch advect`, nothing is read twice. One release bin larger than the
+  limit stops the run before any work, with the size needed. The result
+  does not depend on the groups (tested). The output is written to
+  `<file>.part` and renamed when complete.
 - **Counting:**
   - Within a thread, the particles are processed one after the other.
     Destinations already reached by the current particle are marked in a
@@ -151,4 +269,8 @@
   bytes, summed over the block sizes, doubled with occupancy. A block size
   n adds about 1/n² of the model-cell memory. For the SWIO grid with 219 bins of 5 days
   and 36 delay bins, that is 6.8 GB (13.7 GB with occupancy) per process.
-  The output file is compressed.
+  The output file is compressed. Above `max_memory_gb`, the release bins are
+  processed in groups (see above). For the Po run (MED12 extraction, 102 ×
+  106 cells, 3031 release bins and 365 delay bins of 5 days), model-cell maps
+  need 48 GB per member: use `destination = "none"` with condition
+  destinations, coarser bins, or blocks.
