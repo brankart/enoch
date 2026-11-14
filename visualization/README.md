@@ -224,7 +224,8 @@ the connectivity maps above (fraction of the released particles, log scale).
 | Option | Default | Meaning |
 |---|---|---|
 | `paths` | `.` | connectivity files, or directories holding them |
-| `--locations` | (required) | text file of the locations |
+| `--locations` | (one of the two required) | text file of the locations |
+| `--variable NAME ...` | (one of the two required) | (delay, release) variables: `holds_<name>`, `event_<name>`, `lost` |
 | `--mode` | `release` | `release`, `delay` or `both` |
 | `--delay` | largest delay of the file | `release` / `both`: delay D [days] (end of a delay bin) |
 | `--release-time` | all release bins with complete data (`delay`) | `delay`: one source time; `both`: 1 to 6 (required) |
@@ -247,6 +248,35 @@ Each stored (delay, release) map is read once for all locations. Measured on
 the SWIO Tromelin files (3 members, 4 locations), with 3 × 3 blocks: 2.5 s for `release` at
 60 days, 4 s for `both` up to 180 days; with 1 × 1 cells up to 180 days
 (every map read): 21 s and 0.75 GB.
+
+### Destinations defined by a condition (`--variable`)
+
+```sh
+# Fraction of the released particles below 600 m at age 2 years, by source time
+python -m enoch_viz.connectivity_series work/connectivity --variable holds_deep600 \
+    --delay 730 --window 30 -o "{name}_D730.png"
+# Fraction that went below 600 m within 2 years, and fraction lost within 2 years
+python -m enoch_viz.connectivity_series work/connectivity --variable event_deep600 lost \
+    --delay 730 -o "{name}_D730.png"
+```
+
+`--variable` replaces `--locations` (one of the two is required). It draws
+variables of dimensions (delay, release) written by `enoch connectivity` for the
+destinations defined by a condition, one PNG per variable (`{name}` is the
+variable name):
+
+| Variable | N(D, b) | Curve |
+|---|---|---|
+| `holds_<name>` | holds(a_D, b) | fraction of the released particles for which the condition holds at age D (lost particles: not holding) |
+| `event_<name>` | Σ_{a ≤ a_D} event(a, b) | fraction that fulfilled the condition within D; only `count = "first"` and `reset = "none"` (otherwise several events per particle: refused) |
+| `lost` | Σ_{a ≤ a_D} lost(a, b) | fraction lost (coast, bottom, open boundary) within D |
+
+The source windows, completeness rule, modes (`release`, `delay`, `both`),
+members and ensemble statistics are the same as for the locations. The title
+gives the condition (attribute of the variable). `--block`, `--quantity`,
+`--max-distance` and `--map` apply to locations only. It also works on files
+written with `destination = "none"` (no map variable). Po, 10 members, one
+variable at 730 days: about 2 s.
 
 ## Tests
 

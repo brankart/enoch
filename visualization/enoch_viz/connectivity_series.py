@@ -1,12 +1,17 @@
-"""Connectivity towards chosen locations, as curves of time, from the count
-files of ``enoch connectivity`` (one PNG figure per location).
+"""Connectivity towards chosen locations, or towards destinations defined by a
+condition, as curves of time, from the count files of ``enoch connectivity``
+(one PNG figure per location or variable).
 
-    python -m enoch_viz.connectivity_series [paths ...] --locations FILE
+    python -m enoch_viz.connectivity_series [paths ...] (--locations FILE | --variable NAME ...)
         [--mode release | delay | both] [--delay DAYS] [--release-time DATE ...]
         [--window DAYS] [--period DATE DATE] [--delays D0 D1] [--block N]
         [--quantity first_arrival | occupancy] [--members M ...]
         [--stat none | mean | median | min | max | pooled] [--label L]
         [--max-distance KM] [--map] [-o connectivity_{name}.png]
+
+Exactly one of ``--locations`` (cell destinations of the maps
+``first_arrival_b<n>``, ``occupancy_b<n>``) and ``--variable`` (variables of
+dimensions (delay, release), see "Variables" below).
 
 `paths`: connectivity files (one per member and label), or directories
 holding them (default: the current directory), as for
@@ -31,6 +36,25 @@ w_b) towards the destination d, for each member:
 with the same N, R, source window and completeness rule as
 ``enoch_viz.connectivity`` (fraction of the released particles; N = first
 arrivals cumulated over the delay bins up to D, or occupancy at age D).
+
+Variables (``--variable``): the counts of the destinations defined by a
+condition (ICONNECT2a), with dimensions (delay, release), one figure per
+variable; ``--block``, ``--quantity``, ``--max-distance`` and ``--map`` do
+not apply:
+- ``holds_<name>``: number of particles for which the condition holds at age
+  delay_end(a) (observation at that age). N(D, b) = holds(a_D, b), not
+  cumulated: C is the fraction of the released particles for which the
+  condition holds at age D (lost particles count as not holding);
+- ``event_<name>``: number of particles whose first fulfilment is in delay
+  bin a. N(D, b) = Σ_{a ≤ a_D} event(a, b): C is the fraction of the
+  released particles that fulfilled the condition within D. Only for
+  ``count = "first"`` and ``reset = "none"`` (attributes of the variable):
+  with entries or periods, the sum counts several events per particle and is
+  not a fraction, so it is refused;
+- ``lost``: particles lost with a loss delay in bin a, cumulated as for
+  ``event``: fraction of the released particles lost within D.
+The same source windows, completeness rule (all particles of the window
+followed for D), modes and ensemble statistics as for the locations apply.
 
 Modes (abscissa):
 - ``release`` (default): C as a function of the source time (centre of the
@@ -85,7 +109,8 @@ from .particles import draw_land_and_coast
 
 DEFAULTS = {
     "paths": ["."],             # current directory
-    "locations": None,          # required: text file "name lon lat"
+    "locations": None,          # text file "name lon lat" (or variables)
+    "variables": None,          # names of (delay, release) variables, e.g. ["holds_deep600"] (or locations)
     "mode": "release",          # abscissa: source time (release), delay, or both
     "delay": None,              # release / both: delay D [days] (default: largest delay of the file)
     "release_times": None,      # delay: one source time; both: 1 to MAX_RELEASE_TIMES (required)
@@ -222,11 +247,61 @@ class Curve:
 
 
 @dataclass
+class Variable:
+    name: str                  # variable of the file, dimensions (delay, release)
+    kind: str                  # "holds", "event" or "lost"
+    cumulate: bool             # counts per delay bin (event, lost): cumulated over the delays
+    condition: str = ""        # condition of the destination (holds, event)
+
+
+def variable_info(path, name):
+    """Variable of dimensions (delay, release) drawn by --variable (see the
+    module documentation); ValueError if it is absent or not a fraction."""
+    with xr.open_dataset(path, decode_times=False) as ds:
+        avail = sorted(v for v in ds.data_vars if set(ds[v].dims) == {"delay", "release"}
+                       and (v == "lost" or v.startswith(("holds_", "event_"))))
+        if name not in avail:
+            raise ValueError(f"{path}: no variable {name} of dimensions (delay, release) that can be drawn "
+                             f"(available: {', '.join(avail) or 'none'})")
+        attrs = ds[name].attrs
+    if name == "lost":
+        return Variable(name, "lost", True)
+    kind = name.split("_", 1)[0]
+    cond = str(attrs.get("condition", ""))
+    if kind == "event":
+        count, reset = str(attrs.get("count", "first")), str(attrs.get("reset", "none"))
+        if count != "first" or reset != "none":
+            raise ValueError(f"{name}: count = '{count}', reset = '{reset}': the events cumulated over the "
+                             "delays are not a fraction of the released particles (only count = 'first' "
+                             "and reset = 'none' can be drawn)")
+    return Variable(name, kind, kind == "event", cond)
+
+
+def read_variable_series(path, variables, ndelay):
+    """Counts N(delay index, release bin, variable) as float64 for the delay
+    indices 0 .. ndelay − 1, cumulated over the delay bins for event and lost;
+    and released R(release bin)."""
+    with xr.open_dataset(path, decode_times=False) as ds:
+        nb = ds.sizes["release"]
+        out = np.zeros((ndelay, nb, len(variables)))
+        for q, v in enumerate(variables):
+            c = ds[v.name].transpose("delay", "release").values[:ndelay].astype(float)
+            out[..., q] = np.cumsum(c, axis=0) if v.cumulate else c
+        released = ds["released"].values.astype(float)
+    return out, released
+
+
+@dataclass
 class Series:
-    location: Location
-    destination: Destination
+    location: Location = None
+    destination: Destination = None
     release: Curve = None      # release / both
     delays: list = field(default_factory=list)   # delay / both: Curve per source time
+    variable: Variable = None  # --variable instead of a location
+
+    @property
+    def name(self):
+        return self.variable.name if self.variable is not None else self.location.name
 
 
 @dataclass
@@ -234,28 +309,34 @@ class SeriesSet:
     series: list
     members: list
     label: str
-    block: int
+    block: int                 # None for variables
     delay_s: float             # D of the release curves
     window_s: float            # width of the source window [s]
     time_units: str
     quantity: str
     stat: str
     mode: str
-    mask: object               # LandMask of the model cells
+    mask: object               # LandMask of the model cells (None for variables)
 
 
 def compute_series(paths=None, locations=None, mode="release", delay=None, release_times=None, window=None,
                    period=None, delays=None, block=None, quantity="first_arrival", members=None, stat="mean",
-                   label=None, max_distance=None):
-    """Curves of every location (see the module documentation)."""
+                   label=None, max_distance=None, variables=None):
+    """Curves of every location, or of every variable (see the module documentation)."""
     if mode not in MODES:
         raise ValueError(f"mode must be one of {MODES}, got {mode}")
     if quantity not in QUANTITIES:
         raise ValueError(f"quantity must be one of {QUANTITIES}, got {quantity}")
     if stat not in STATS:
         raise ValueError(f"stat must be one of {STATS}, got {stat}")
-    if not locations:
-        raise ValueError("no location (give --locations FILE)")
+    if bool(locations) == bool(variables):
+        raise ValueError("give either locations (--locations FILE) or variables (--variable NAME ...)")
+    if variables:
+        variables = list(variables)
+        if len(set(variables)) != len(variables):
+            raise ValueError(f"duplicate variables: {variables}")
+        if block is not None or max_distance is not None:
+            raise ValueError("--block and --max-distance apply to locations, not to --variable")
     if isinstance(locations, str):
         locations = read_locations(locations)
     release_times = list(release_times or [])
@@ -290,15 +371,24 @@ def compute_series(paths=None, locations=None, mode="release", delay=None, relea
         if not (np.array_equal(b.release_start, bins.release_start) and np.array_equal(b.delay_end, bins.delay_end)
                 and b.blocks == bins.blocks and b.time_units == bins.time_units):
             raise ValueError(f"{f}: release bins, delay bins or blocks differ from {files[0]}")
-    block = bins.blocks[0] if block is None else int(block)
-    if block not in bins.blocks:
-        raise ValueError(f"block {block} not in the file (available: {bins.blocks})")
-    if 1 not in bins.blocks:
-        raise ValueError("the file has no block size 1: cell corners unknown")
-    if quantity == "occupancy":
-        with xr.open_dataset(files[0], decode_times=False) as ds:
-            if f"occupancy_b{block}" not in ds:
-                raise ValueError(f"{files[0]}: no occupancy (run enoch connectivity with occupancy = true)")
+    if variables:
+        vinfo = [variable_info(files[0], v) for v in variables]
+        for f in files[1:]:
+            for v in variables:
+                variable_info(f, v)
+        block, mask = None, None
+    else:
+        if not bins.blocks:
+            raise ValueError(f"{files[0]}: no cell destination (destination = 'none'); use --variable")
+        block = bins.blocks[0] if block is None else int(block)
+        if block not in bins.blocks:
+            raise ValueError(f"block {block} not in the file (available: {bins.blocks or 'none'})")
+        if 1 not in bins.blocks:
+            raise ValueError("the file has no block size 1: cell corners unknown")
+        if quantity == "occupancy":
+            with xr.open_dataset(files[0], decode_times=False) as ds:
+                if f"occupancy_b{block}" not in ds:
+                    raise ValueError(f"{files[0]}: no occupancy (run enoch connectivity with occupancy = true)")
 
     w = window_weights(window, bins.release_bin_s)
     k = (len(w) - 1) // 2
@@ -306,12 +396,14 @@ def compute_series(paths=None, locations=None, mode="release", delay=None, relea
     centre = 0.5 * (bins.release_start + bins.release_end)
     with xr.open_dataset(files[0], decode_times=False) as ds:
         released0 = ds["released"].values
-        lon = ds[f"lon_b{block}"].values.astype(float)
-        lat = ds[f"lat_b{block}"].values.astype(float)
-        ocean = ds[f"ocean_cells_b{block}"].values > 0
-    mask = mask_from_file(files[0], 1)
-    lonc, latc = block_corners(mask.lon_corner, block), block_corners(mask.lat_corner, block)
-    dests = [choose_destination(loc, lon, lat, ocean, lonc, latc, max_distance) for loc in locations]
+        if not variables:
+            lon = ds[f"lon_b{block}"].values.astype(float)
+            lat = ds[f"lat_b{block}"].values.astype(float)
+            ocean = ds[f"ocean_cells_b{block}"].values > 0
+    if not variables:
+        mask = mask_from_file(files[0], 1)
+        lonc, latc = block_corners(mask.lon_corner, block), block_corners(mask.lat_corner, block)
+        dests = [choose_destination(loc, lon, lat, ocean, lonc, latc, max_distance) for loc in locations]
 
     # delay indices drawn
     a_rel = nd - 1 if delay is None else delay_index(bins, delay)
@@ -323,11 +415,14 @@ def compute_series(paths=None, locations=None, mode="release", delay=None, relea
             raise ValueError(f"no delay bin ends within {d0}–{d1} days")
     need = max(dsel) + 1 if mode == "delay" else a_rel + 1
 
-    reads = [read_series(f, quantity, block, [(d.j, d.i) for d in dests], need) for f in files]
+    if variables:
+        reads = [read_variable_series(f, vinfo, need) for f in files]
+        series = [Series(variable=v) for v in vinfo]
+    else:
+        reads = [read_series(f, quantity, block, [(d.j, d.i) for d in dests], need) for f in files]
+        series = [Series(loc, dest) for loc, dest in zip(locations, dests)]
     num = np.stack([c for c, _ in reads])                              # (member, delay, release bin, location)
     rel = np.stack([r for _, r in reads])                              # (member, release bin)
-
-    series = [Series(loc, dest) for loc, dest in zip(locations, dests)]
 
     if mode in ("release", "both"):
         ok = usable(bins, bins.delay_end[a_rel]) & (released0 > 0)
@@ -451,9 +546,17 @@ def series_figure(ss, s, output, ylim=None, show_map=False, map_size=4.0, dpi=11
     """One PNG figure for the Series `s` of the SeriesSet `ss`."""
     mstyle = _member_styles(ss.members)
     stat_style = dict(color=style.INK_PRIMARY, linewidth=1.8)
-    word = "within" if ss.quantity == "first_arrival" else "at age"
-    ylabel = ("fraction of released particles that reached the destination" if ss.quantity == "first_arrival"
-              else "fraction of released particles in the destination")
+    v = s.variable
+    if v is not None:
+        show_map = False                                                  # no location for a variable
+        word = "within" if v.cumulate else "at age"
+        ylabel = {"holds": "fraction of released particles for which\nthe condition holds",
+                  "event": "fraction of released particles that\nfulfilled the condition",
+                  "lost": "fraction of released particles lost"}[v.kind]
+    else:
+        word = "within" if ss.quantity == "first_arrival" else "at age"
+        ylabel = ("fraction of released particles that reached the destination" if ss.quantity == "first_arrival"
+                  else "fraction of released particles in the destination")
     win = f"source window {ss.window_s / DAY:g} d"
     with plt.rc_context(style.rc()):
         fig = plt.figure(figsize=(9.6, 4.4) if show_map else (7.6, 4.4), constrained_layout=True)
@@ -518,9 +621,13 @@ def series_figure(ss, s, output, ylim=None, show_map=False, map_size=4.0, dpi=11
         if lim is not None:
             ax.set_ylim(*lim)
         d = s.destination
-        name = title or f"{s.location.name} · {ss.label} · blocks of {ss.block}×{ss.block} cells"
-        where = "" if show_map else (f"\ndestination block {d.lon:.2f}°E {d.lat:.2f}°N, {d.distance_km:.1f} km "
-                                     f"from {s.location.lon:g}°E {s.location.lat:g}°N")
+        if v is not None:
+            name = title or f"{v.name} · {ss.label}"
+            where = f"\ncondition: {v.condition}" if v.condition else ""
+        else:
+            name = title or f"{s.location.name} · {ss.label} · blocks of {ss.block}×{ss.block} cells"
+            where = "" if show_map else (f"\ndestination block {d.lon:.2f}°E {d.lat:.2f}°N, {d.distance_km:.1f} "
+                                         f"km from {s.location.lon:g}°E {s.location.lat:g}°N")
         ax.set_title(f"{name}\n{sub}{where}", loc="left", fontsize="medium")
         if not show_map:
             fig.savefig(output, dpi=dpi)
@@ -550,16 +657,19 @@ def series_figure(ss, s, output, ylim=None, show_map=False, map_size=4.0, dpi=11
 
 def series_figures(paths=None, locations=None, mode=None, delay=None, release_times=None, window=None,
                    period=None, delays=None, block=None, quantity=None, members=None, stat=None, label=None,
-                   max_distance=None, ylim=None, map=None, map_size=None, dpi=None, title=None, output=None):
-    """Write one PNG per location. Unset arguments take the values of
-    `DEFAULTS`. Returns (SeriesSet, list of the files written)."""
+                   max_distance=None, ylim=None, map=None, map_size=None, dpi=None, title=None, output=None,
+                   variables=None):
+    """Write one PNG per location or variable. Unset arguments take the values
+    of `DEFAULTS`. Returns (SeriesSet, list of the files written)."""
+    if variables and (quantity is not None or map):
+        raise ValueError("--quantity and --map apply to locations, not to --variable")
     args = dict(DEFAULTS)
     args.update({k: v for k, v in dict(paths=paths, locations=locations, mode=mode, delay=delay,
                                        release_times=release_times, window=window, period=period,
                                        delays=delays, block=block, quantity=quantity, members=members,
                                        stat=stat, label=label, max_distance=max_distance, ylim=ylim,
                                        map=map, map_size=map_size, dpi=dpi, title=title,
-                                       output=output).items() if v is not None})
+                                       output=output, variables=variables).items() if v is not None})
     out = args["output"]
     if not out.endswith(".png"):
         raise ValueError(f"output must end with .png: {out}")
@@ -567,12 +677,12 @@ def series_figures(paths=None, locations=None, mode=None, delay=None, release_ti
         raise ValueError(f"ylim must be 0 < YMIN < YMAX, got {args['ylim']}")
     ss = compute_series(args["paths"], args["locations"], args["mode"], args["delay"], args["release_times"],
                         args["window"], args["period"], args["delays"], args["block"], args["quantity"],
-                        args["members"], args["stat"], args["label"], args["max_distance"])
+                        args["members"], args["stat"], args["label"], args["max_distance"], args["variables"])
     if "{name}" not in out and len(ss.series) > 1:
-        raise ValueError("several locations: the output must contain {name}")
+        raise ValueError("several locations or variables: the output must contain {name}")
     written = []
     for s in ss.series:
-        path = file_name(out, s.location.name)
+        path = file_name(out, s.name)
         if path in written:
             raise ValueError(f"two locations give the same file name {path}")
         series_figure(ss, s, path, args["ylim"], args["map"], args["map_size"], args["dpi"], args["title"])
@@ -583,11 +693,16 @@ def series_figures(paths=None, locations=None, mode=None, delay=None, release_ti
 def main(argv=None):
     d = DEFAULTS
     p = argparse.ArgumentParser(
-        description="Connectivity towards chosen locations as curves of source time or delay "
-                    "(fraction of the released particles, log scale), one PNG per location.")
+        description="Connectivity towards chosen locations, or (delay, release) variables of destinations "
+                    "defined by a condition, as curves of source time or delay (fraction of the released "
+                    "particles, log scale), one PNG per location or variable.")
     p.add_argument("paths", nargs="*", default=d["paths"],
                    help="connectivity files or directories holding them (default: .)")
-    p.add_argument("--locations", required=True, help="text file, one location per line: 'name lon lat'")
+    target = p.add_mutually_exclusive_group(required=True)
+    target.add_argument("--locations", help="text file, one location per line: 'name lon lat'")
+    target.add_argument("--variable", nargs="+", dest="variables", metavar="NAME",
+                        help="variables of dimensions (delay, release): holds_<name> (condition holds at "
+                             "age D), event_<name> (fulfilled within D, cumulated), lost (lost within D)")
     p.add_argument("--mode", choices=MODES, default=d["mode"],
                    help="abscissa: source time at a fixed delay (release, default), delay for a fixed "
                         "source window (delay), or the release curve joined by dashed curves at a few "
@@ -605,8 +720,9 @@ def main(argv=None):
     p.add_argument("--delays", type=float, nargs=2, metavar=("D0", "D1"),
                    help="delay: first and last delays drawn [days] (default: all)")
     p.add_argument("--block", type=int, help="destination block size of the file (default: the smallest)")
-    p.add_argument("--quantity", choices=QUANTITIES, default=d["quantity"],
-                   help="first_arrival: reached within the delay (default); occupancy: present at that age")
+    p.add_argument("--quantity", choices=QUANTITIES,
+                   help="locations: first_arrival: reached within the delay (default); occupancy: present "
+                        "at that age")
     p.add_argument("--members", type=int, nargs="+", help="members drawn (default: all found)")
     p.add_argument("--stat", choices=STATS, default=d["stat"],
                    help="ensemble statistic drawn over the members, if several (default: mean)")
@@ -623,14 +739,19 @@ def main(argv=None):
     p.add_argument("--dpi", type=int, default=d["dpi"])
     p.add_argument("--title", help="title (default: location, label, block size)")
     p.add_argument("-o", "--output", default=d["output"],
-                   help=f"output .png, {{name}} replaced by the location name (default {d['output']})")
+                   help=f"output .png, {{name}} replaced by the location or variable name "
+                        f"(default {d['output']})")
     a = p.parse_args(argv)
     ss, written = series_figures(paths=a.paths, locations=a.locations, mode=a.mode, delay=a.delay,
                                  release_times=a.release_times, window=a.window, period=a.period,
                                  delays=a.delays, block=a.block, quantity=a.quantity, members=a.members,
                                  stat=a.stat, label=a.label, max_distance=a.max_distance, ylim=a.ylim,
-                                 map=a.map, map_size=a.map_size, dpi=a.dpi, title=a.title, output=a.output)
+                                 map=a.map, map_size=a.map_size, dpi=a.dpi, title=a.title, output=a.output,
+                                 variables=a.variables)
     for s, path in zip(ss.series, written):
+        if s.variable is not None:
+            print(f"{s.variable.name}: {s.variable.condition or s.variable.kind} -> {path}")
+            continue
         d = s.destination
         print(f"{s.location.name}: block ({d.j}, {d.i}) of {ss.block}×{ss.block} cells, centre "
               f"{d.lon:.3f}°E {d.lat:.3f}°N, {d.distance_km:.1f} km away -> {path}")
