@@ -1,0 +1,41 @@
+# Po full experiment (SIMUMED4a): connectivity to the model cells (the
+# default destinations: every particle, whatever its depth), with yearly
+# bins, from the trajectory files of each member. Complements
+# connectivity_full.toml, which keeps destination = "none" (5-day bins).
+# Run: CONFIG=connectivity_yearly.toml sbatch run_connectivity.sbatch
+#
+# Bins (VISU4a): release bins of 365 days from the start of the run
+# (1979-06-29 12:00; 42 bins, the last ones partly or not released: releases
+# stop on 2017-12-26) and delay bins of 365 days up to 1825 days (5 bins).
+# These are 365-day bins, not calendar years: with leap days they move by
+# about 10 days over the 41 years.
+# Memory: (102 x 106 + 34 x 36 blocks) x 5 delays x 4 bytes = 0.24 MB per
+# release bin; about 10 MB for the 42 bins (dense first_arrival_b1, _b3).
+# With 5-day bins the same maps would be about 53 GB per member.
+
+[input]
+trajectory_files = "work/m{member}/output/traj_{label}_m{member}.nc"
+grid_file = "data/mesh_mask_MED12_adriatic.nc"
+grid_type = "curvilinear"
+
+[ensemble]
+members = [1]                 # replaced by --member in run_connectivity.sbatch
+member_digits = 3
+
+[particles]
+labels = ["po"]
+
+[connectivity]
+cell_block = [1, 3]           # model cells, and blocks of 3 x 3 cells
+detection = "segments"
+release_bin_s = 31536000.0    # 365 days
+delay_bin_s = 31536000.0      # 365 days
+max_delay_s = 157680000.0     # 1825 days (5 delay bins; tracking 1826 days)
+max_memory_gb = 16.0
+block_memory_mb = 512
+
+[output]
+directory = "work/connectivity_yearly"   # work -> SCRATCH (checked by run_connectivity.sbatch); apart from the 5-day files
+prefix = "conn_yearly"
+deflate_level = 1
+overwrite = false

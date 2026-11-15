@@ -112,8 +112,9 @@ ICONNECT2a): first passage into the depth bands 80–200, 200–400,
 400–600 m and below 600 m (with the map of where it happens and the
 fraction of particles in each band by age), below 600 m in each winter
 (December–April, winters from 1 August), Kv > 1 m²/s (fraction by age),
-Kv > 1 m²/s below 200 m (with its map), and the Otranto area (first entry,
-and entries below 400 m by year). The thresholds and the Otranto polygon
+Kv > 1 m²/s below 200 m (with its map), and the Otranto area (first entry;
+first entry below 400 m, `otranto_deep`, with its map and the fraction there
+by age; entries below 400 m by year, `otranto_deep_entries`). The thresholds and the Otranto polygon
 (`otranto.txt`) are examples to adjust.
 
     sbatch run_connectivity.sbatch                 # members 1-10, CPU, 40 cores each
@@ -122,11 +123,11 @@ and entries below 400 m by year). The thresholds and the Otranto polygon
 - **Output:** `work/connectivity/conn_po_mNNN.nc` (on SCRATCH through the
   `work` link; the job stops if this directory is in HOME):
   - `event_<name>` (release, delay) with 5-day bins;
-  - for `deep600_winter` and `otranto_deep`, `event_period_<name>` by
-    winter;
+  - for `deep600_winter` and `otranto_deep_entries`, `event_period_<name>`
+    by winter;
   - `holds_<name>`, the particles for which the condition holds by age
-    (depth bands, `mixing`, `deep_mixing`);
-  - `map_first_<name>_b1` (depth bands and `deep_mixing`), the cell of
+    (depth bands, `mixing`, `deep_mixing`, `otranto_deep`);
+  - `map_first_<name>_b1` (depth bands, `deep_mixing`, `otranto_deep`), the cell of
     the first event, by release bin;
   - a per-particle table of the first event of each destination except
     `mixing` (time, lon, lat, depth; per winter with the reset), with
@@ -140,3 +141,27 @@ and entries below 400 m by year). The thresholds and the Otranto polygon
   pass. Time limit 2 h.
 - **Local check:** `connectivity_full.toml` with the 5-day local test run
   (above), by setting `max_delay_s` to the tracking of that test.
+
+### Cell maps with yearly bins (`connectivity_yearly.toml`)
+
+The connectivity to the model cells (the default destinations, every
+particle whatever its depth), with blocks of 1 and 3 × 3 cells, release bins
+and delay bins of 365 days (5 delay bins up to 1825 days), in a separate run:
+
+    CONFIG=connectivity_yearly.toml sbatch run_connectivity.sbatch
+
+- **Output:** `work/connectivity_yearly/conn_yearly_po_mNNN.nc`, apart from
+  the 5-day files (one directory per configuration, so that the Python tools
+  find one file per member and label). Standard `first_arrival_b1`,
+  `first_arrival_b3` (delay, release, y, x): `enoch_viz.connectivity` and
+  `enoch_viz.connectivity_series --locations` read them.
+- **Memory:** 0.24 MB per release bin, about 10 MB for the 42 bins. The
+  same maps at 5-day bins would take about 53 GB per member, hence
+  `destination = "none"` in `connectivity_full.toml`.
+- **Bins:** 365 days from the start of the run (1979-06-29 12:00), not
+  calendar years (about 10 days of drift over 41 years). The connectivity of
+  one release bin is that of all the particles released in those 365 days
+  (Σ arrivals / Σ released).
+- **Cost:** a second reading of the trajectory files (lon, lat), not
+  measured; the 2 h limit of `run_connectivity.sbatch` is expected to be
+  enough (the 5-day run with 4 variables took 1908 s).

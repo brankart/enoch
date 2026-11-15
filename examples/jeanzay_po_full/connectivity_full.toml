@@ -60,7 +60,11 @@ mixing = { condition = "voavt > 1", occupancy = true, table = false }
 # Deep mixing along the trajectory (Kv of the 5-day means at the particle), where first met.
 deep_mixing = { condition = "voavt > 1 and depth > 200", map = "first", occupancy = true }
 # Crossings of the Otranto area below 400 m, each entry counted, by year.
-otranto_deep = { condition = "in otranto and depth > 400", count = "entries", reset = "year", year_start = "08-01" }
+otranto_deep_entries = { condition = "in otranto and depth > 400", count = "entries", reset = "year", year_start = "08-01" }
+# First entry into the Otranto area below 400 m: a connectivity (fraction of
+# the released particles), with the cell where it happens and the fraction
+# of particles there by age.
+otranto_deep = { condition = "in otranto and depth > 400", map = "first", occupancy = true }
 # First crossing of Otranto
 otranto = "in otranto"
 
