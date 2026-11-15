@@ -277,5 +277,115 @@ class TestConnectivity(unittest.TestCase):
             self.assertIn(key, DEFAULTS)
 
 
+def map_counts(member, kind):
+    """Known counts of the condition maps: map_first (release, y, x) and
+    map_arrival (delay, release, y, x); 0 on the land cell (0, 0)."""
+    if kind == "first":
+        b, y, x = np.meshgrid(np.arange(NB), np.arange(NY), np.arange(NX), indexing="ij")
+        v = (member + 3) * (b + 1) + 2 * y + x
+        v[:, 0, 0] = 0
+    else:
+        v = counts(member, "first_arrival", 1) + 7
+        v[:, :, 0, 0] = 0
+    return v.astype(np.int32)
+
+
+def write_condition_map_file(path, member):
+    """Connectivity file written with destination = "none": cells of block 1
+    (lon_b1, lat_b1, ocean_cells_b1) but no first_arrival; map_first_deep_b1
+    and map_arrival_deep_b1."""
+    write_count_file(path, member, blocks=(1,), occupancy=False)
+    with xr.open_dataset(path, decode_times=False) as ds:
+        ds = ds.load()
+    ds = ds.drop_vars("first_arrival_b1")
+    ds.attrs["connectivity.max_delay_s"] = ND * BIN
+    ds["map_first_deep_b1"] = (("release", "y_b1", "x_b1"), map_counts(member, "first"), {"condition": "depth > 600"})
+    ds["map_arrival_deep_b1"] = (("delay", "release", "y_b1", "x_b1"), map_counts(member, "arrival"),
+                                 {"condition": "depth > 600"})
+    ds.to_netcdf(path)
+
+
+class TestConditionMaps(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.d = self.dir.name
+        for m in (1, 2, 3):
+            write_condition_map_file(os.path.join(self.d, f"conn_po_m{m}.nc"), m)
+        self.bins = read_bins(os.path.join(self.d, "conn_po_m1.nc"))
+
+    def tearDown(self):
+        self.dir.cleanup()
+
+    def ref(self, kind, rbins, weights, a=ND - 1, members=(1, 2, 3)):
+        fr = []
+        for m in members:
+            c = map_counts(m, kind).astype(float)
+            c = c[rbins] if kind == "first" else c[:a + 1].sum(axis=0)[rbins]
+            fr.append(np.tensordot(weights, c, axes=1) / (weights @ released(m)[rbins].astype(float)))
+        fr = np.mean(fr, axis=0)
+        fr[0, 0] = np.nan                                                   # land
+        return fr
+
+    def test_average(self):
+        self.assertEqual(self.bins.blocks, [])                              # no cell destination
+        ok = usable(self.bins, ND * BIN)
+        fr = compute_frames([self.d], variable="map_first_deep_b1", average=True)
+        rb = np.flatnonzero(ok)
+        np.testing.assert_allclose(fr.values[0], self.ref("first", rb, np.ones(rb.size)), rtol=1e-12)
+        self.assertIn("depth > 600", fr.title)
+        self.assertIn(f"{rb.size} bins", fr.labels[0])
+        # within a period (source times = bin centres)
+        fr = compute_frames([self.d], variable="map_first_deep_b1", average=True, period=("2000-01-08", "2000-01-25"))
+        centre = 0.5 * (self.bins.release_start + self.bins.release_end)
+        rb = np.flatnonzero(ok & (centre >= 7 * DAY) & (centre <= 24 * DAY))
+        self.assertEqual(rb.size, 4)                                   # centres 7.5 … 22.5 d
+        np.testing.assert_allclose(fr.values[0], self.ref("first", rb, np.ones(rb.size)), rtol=1e-12)
+        # map_arrival: cumulated over the delays, at D = 10 days
+        fr = compute_frames([self.d], variable="map_arrival_deep_b1", average=True, delay=10)
+        rb = np.flatnonzero(usable(self.bins, 10 * DAY))
+        np.testing.assert_allclose(fr.values[0], self.ref("arrival", rb, np.ones(rb.size), a=1), rtol=1e-12)
+
+    def test_release_animation_and_snapshot(self):
+        fr = compute_frames([self.d], variable="map_first_deep_b1", window=10)
+        ok = usable(self.bins, ND * BIN)
+        frames = [b for b in range(1, NB - 1) if ok[b - 1:b + 2].all()]
+        self.assertEqual(fr.values.shape[0], len(frames))
+        w = np.array([0.5, 1.0, 0.5])
+        for n, b in enumerate(frames):
+            np.testing.assert_allclose(fr.values[n], self.ref("first", np.arange(b - 1, b + 2), w), rtol=1e-12)
+        snap = compute_frames([self.d], variable="map_first_deep_b1", delay=20, release_time="2000-01-13", window=10)
+        b = int(np.argmin(np.abs(0.5 * (self.bins.release_start + self.bins.release_end) - 12 * DAY)))
+        np.testing.assert_allclose(snap.values[0], self.ref("first", np.arange(b - 1, b + 2), w), rtol=1e-12)
+
+    def test_errors(self):
+        for kw in (dict(variable="map_first_none_b1"),
+                   dict(variable="released"),
+                   dict(variable="map_first_deep_b1", delay=10),            # not the largest delay
+                   dict(variable="map_first_deep_b1", animate="delay"),     # no delay dimension
+                   dict(variable="map_first_deep_b1", block=3),
+                   dict(variable="map_first_deep_b1", average=True, release_time="2000-01-13"),
+                   dict(variable="map_first_deep_b1", average=True, period=("2001-01-01", "2001-02-01")),
+                   dict()):                                                 # no first_arrival in the file
+            with self.assertRaises(ValueError, msg=str(kw)):
+                compute_frames([self.d], **kw)
+        with self.assertRaises(ValueError):
+            connectivity_figure([self.d], variable="map_first_deep_b1", average=True,
+                                output=os.path.join(self.d, "x.gif"))
+        with self.assertRaises(ValueError):
+            connectivity_figure([self.d], variable="map_first_deep_b1", quantity="occupancy",
+                                output=os.path.join(self.d, "x.png"))
+
+    def test_figure_and_cli(self):
+        png = os.path.join(self.d, "avg.png")
+        main([self.d, "--variable", "map_first_deep_b1", "--average", "-o", png])
+        with Image.open(png) as im:
+            self.assertGreater(im.size[0], 100)
+        gif = os.path.join(self.d, "anim.gif")
+        fr = connectivity_figure([self.d], variable="map_arrival_deep_b1", delay=10, output=gif, dpi=90)
+        self.assertTrue(os.path.exists(gif) and len(fr.drawn) > 1)
+        self.assertFalse(DEFAULTS["average"])
+        self.assertIsNone(DEFAULTS["variable"])
+
+
 if __name__ == "__main__":
     unittest.main()

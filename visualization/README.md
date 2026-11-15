@@ -147,7 +147,7 @@ For one member, with release bins b of weights w_b:
 | `--delay` | largest delay of the file | release animation, or snapshot with `--release-time`: delay D [days] (end of a delay bin) |
 | `--release-time` | all release bins with complete data | delay animation, or snapshot with `--delay`: centre of the source window (`YYYY-MM-DD`) |
 | `--window` | one release bin | source window [days], centred, multiple of the release bin width |
-| `--period FIRST LAST` | all with complete data | release animation: first and last source times drawn (`YYYY-MM-DD`) |
+| `--period FIRST LAST` | all with complete data | release animation: first and last source times drawn; `--average`: release bins averaged (`YYYY-MM-DD`, source time = bin centre) |
 | `--delays D0 D1` | all | delay animation: first and last delays drawn [days] |
 | `--block` | smallest of the file | destination block size (spatial aggregation present in the file) |
 | `--quantity` | `first_arrival` | `first_arrival` (reached within D) or `occupancy` (present at age D) |
@@ -158,12 +158,46 @@ For one member, with release bins b of weights w_b:
 | `--grid` | model cells of the file | NEMO `mesh_mask` or CROCO grid file (land, coastline) |
 | `--vmin`, `--vmax` | smallest positive and largest value over the frames | colour range (log scale) |
 | `--fps`, `--frame`, `--dpi` | 6, -1 (last), 110 | animation speed, frame of a `.png`, resolution |
+| `--variable` | none | map of a condition destination: `map_first_<name>_b<n>` or `map_arrival_<name>_b<n>` (instead of `--quantity`) |
+| `--average` | off | one map (`.png`) over every release bin with complete data (within `--period`) |
 | `-o` | `connectivity.gif` | `.gif`, `.mp4` (needs ffmpeg) or `.png` |
 
 Measured on the SWIO Tromelin files (3 members, 219 release bins and 36
 delay bins of 5 days, read from the external drive):
 - 200-frame release animation at model-cell resolution: 77 s (11 MB GIF);
 - 36-frame delay animation with 3 × 3 blocks: 10 s.
+
+### Maps of destinations defined by a condition (`--variable`), averages over many years (`--average`)
+
+```sh
+# Where the particles first go below 600 m, average over all release bins with complete data
+python -m enoch_viz.connectivity work/connectivity --variable map_first_deep600_b1 --average \
+    -o deep600_all.png
+# The same over the releases of the 1990s, fixed colour range and region (to compare periods)
+python -m enoch_viz.connectivity work/connectivity --variable map_first_deep600_b1 --average \
+    --period 1990-01-01 1999-12-31 --vmin 1e-6 --vmax 1e-2 --region 16.7 19.7 39.8 42.6 -o deep600_1990s.png
+# Moving 1-year window over release time (animation)
+python -m enoch_viz.connectivity work/connectivity --variable map_first_deep600_b1 --window 365 -o deep600.gif
+```
+
+- **`--variable`** replaces `--quantity` (and fixes the block size, from the
+  name) for the maps of `enoch connectivity` destinations defined by a
+  condition. It also works on files written with `destination = "none"`.
+  - `map_first_<name>_b<n>` (`map = "first"`): N(d, b) = particles of bin b
+    whose **first event** (first fulfilment of the condition) is in d. The
+    variable has no delay dimension: the events are those within the largest
+    delay of the file (`max_delay_s`), so D is that delay (`--delay` may only
+    repeat it; no delay animation). Σ_d C(d) is the fraction of the released
+    particles that fulfilled the condition within D: the map says **where**
+    it happens, it is not the probability of reaching d.
+  - `map_arrival_<name>_b<n>` (`map = "arrival"`): first entry into d while
+    the condition holds, cumulated over the delays like `first_arrival`.
+- **`--average`** (`.png`): one map whose source window is every release bin
+  with complete data at D and released particles (within `--period` if
+  given), with equal weights: C = Σ_b N / Σ_b R per member, the average over
+  the releases weighted by the particles released, then `--stat` over the
+  members. It also applies to `first_arrival` / `occupancy`.
+- Po, 10 members, `map_first_deep600_b1` over 2666 release bins: about 3 s.
 
 ## Connectivity at chosen locations (curves)
 

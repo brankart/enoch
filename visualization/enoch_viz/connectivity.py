@@ -5,6 +5,7 @@
         [--delays D0 D1] [--block N] [--quantity first_arrival | occupancy]
         [--members M ...] [--stat mean | median | min | max | std | pooled]
         [--label L] [--region LON0 LON1 LAT0 LAT1] [-o connectivity.gif]
+        [--variable map_first_<name>_b<n> | map_arrival_<name>_b<n>] [--average]
 
 `paths`: connectivity files (one per member and label), or directories
 holding them (default: the current directory); member and label are read
@@ -24,9 +25,31 @@ destination d, for one member:
 - quantity "occupancy": particles of bin b present in d at age D
   (occupancy(a, b, d) with delay_end(a) = D).
 
+- variable ``map_arrival_<name>_b<n>`` (``--variable``, destinations defined
+  by a condition with ``map = "arrival"``): particles of bin b whose first
+  entry into d while the condition holds has a delay ≤ D (cumulated over the
+  delay bins, as first_arrival);
+- variable ``map_first_<name>_b<n>`` (``--variable``, ``map = "first"``):
+  particles of bin b whose first fulfilment of the condition (first event)
+  is in d. It has no delay dimension: the events are those within the
+  largest delay of the file (``connectivity.max_delay_s``), so D is that
+  delay (``--delay`` may only repeat it, ``--animate delay`` is refused).
+  Σ_d C(d) is the fraction of the released particles that fulfilled the
+  condition within D: C(d) says where this happens, it is not the
+  probability of reaching d.
+With ``--variable``, the block size is that of the variable name and
+``--quantity`` / ``--block`` are not used.
+
 One map (snapshot): give both ``--delay`` and ``--release-time`` and a
 ``.png`` output (source window ``--window`` centred on the release bin
 closest to that time).
+
+One map averaged over many release bins (``--average``, ``.png``): the source
+window is every release bin with complete data at D (``--delay``, default the
+largest) and released particles, within ``--period`` if given, with equal
+weights w_b = 1, i.e. C = Σ_b N / Σ_b R per member (the average over the
+releases weighted by the particles released), then ``--stat`` over the
+members.
 
 Two animations:
 - ``--animate release`` (default): one frame per release bin, the source
@@ -103,6 +126,8 @@ DEFAULTS = {
     "dpi": 110,
     "title": None,
     "output": "connectivity.gif",
+    "variable": None,           # map variable of a condition destination instead of --quantity
+    "average": False,           # one map over all release bins with complete data (within --period)
 }
 
 STATS = ("mean", "median", "min", "max", "std", "pooled")
@@ -222,19 +247,56 @@ def _parse_time(text, units):
     return float((t - t0) / np.timedelta64(1, "s"))
 
 
+@dataclass
+class MapVariable:
+    name: str                  # map_first_<name>_b<n> or map_arrival_<name>_b<n>
+    kind: str                  # "first" or "arrival"
+    destination: str           # <name>
+    block: int
+    condition: str
+
+
+def map_variable_info(path, name):
+    """MapVariable of a map of a condition destination; ValueError if absent."""
+    import re
+    m = re.match(r"^map_(first|arrival)_([A-Za-z][A-Za-z0-9_]*)_b(\d+)$", name)
+    with xr.open_dataset(path, decode_times=False) as ds:
+        avail = sorted(v for v in ds.data_vars if re.match(r"^map_(first|arrival)_.+_b\d+$", v))
+        if m is None or name not in ds:
+            raise ValueError(f"{path}: no map variable {name} (available: {', '.join(avail) or 'none'})")
+        want = {"first": {"release", f"y_b{m[3]}", f"x_b{m[3]}"},
+                "arrival": {"delay", "release", f"y_b{m[3]}", f"x_b{m[3]}"}}[m[1]]
+        if set(ds[name].dims) != want:
+            raise ValueError(f"{path}: {name} has dimensions {ds[name].dims}, expected {sorted(want)}")
+        cond = str(ds[name].attrs.get("condition", ""))
+    return MapVariable(name, m[1], m[2], int(m[3]), cond)
+
+
 def read_counts(path, quantity, block, delays, release_bins):
     """Counts N(delay index, release bin, y, x) as float64, cumulated over the
-    delay bins for first_arrival, at the delay indices `delays` and release
-    bins `release_bins` (sorted arrays); and released R(release bin)."""
-    name = f"{quantity}_b{block}"
+    delay bins for first_arrival (and map_arrival variables), at the delay
+    indices `delays` and release bins `release_bins` (sorted arrays); and
+    released R(release bin). `quantity` may also be a MapVariable; for
+    map_first (no delay dimension) `delays` must have one element and the
+    map of the events within the largest delay is returned."""
+    if isinstance(quantity, MapVariable):
+        name = quantity.name
+        cumulate = quantity.kind == "arrival"
+    else:
+        name = f"{quantity}_b{block}"
+        cumulate = quantity == "first_arrival"
     with xr.open_dataset(path, decode_times=False) as ds:
         if name not in ds:
             raise ValueError(f"{path}: no variable {name}")
-        var = ds[name].transpose("delay", "release", ...)
         b0, b1 = int(release_bins[0]), int(release_bins[-1]) + 1
+        if "delay" not in ds[name].dims:                                   # map_first
+            var = ds[name].transpose("release", ...)
+            out = var.isel(release=slice(b0, b1)).values[np.asarray(release_bins) - b0][None].astype(np.float32)
+            return np.repeat(out, len(delays), axis=0), ds["released"].values.astype(float)
+        var = ds[name].transpose("delay", "release", ...)
         # float32 holds the counts exactly (sums of at most the particles of a bin, < 2^24)
         out = np.zeros((len(delays), len(release_bins)) + var.shape[2:], np.float32)
-        if quantity == "first_arrival":
+        if cumulate:
             acc = np.zeros((b1 - b0,) + var.shape[2:], np.float32)
             k = 0
             for a in range(int(max(delays)) + 1):
@@ -301,9 +363,11 @@ class Frames:
 
 
 def compute_frames(paths=None, animate="release", delay=None, release_time=None, window=None, period=None,
-                   delays=None, block=None, quantity="first_arrival", members=None, stat="mean", label=None):
+                   delays=None, block=None, quantity="first_arrival", members=None, stat="mean", label=None,
+                   variable=None, average=False):
     """Fractions of every frame (see the module documentation). With both
-    `delay` and `release_time`: a single frame (snapshot)."""
+    `delay` and `release_time`: a single frame (snapshot). With `average`:
+    a single frame over all release bins with complete data (within `period`)."""
     if animate not in ("release", "delay"):
         raise ValueError(f"animate must be 'release' or 'delay', got {animate}")
     if quantity not in QUANTITIES:
@@ -332,10 +396,30 @@ def compute_frames(paths=None, animate="release", delay=None, release_time=None,
         if not (np.array_equal(b.release_start, bins.release_start) and np.array_equal(b.delay_end, bins.delay_end)
                 and b.blocks == bins.blocks and b.time_units == bins.time_units):
             raise ValueError(f"{f}: release bins, delay bins or blocks differ from {files[0]}")
-    block = bins.blocks[0] if block is None else int(block)
-    if block not in bins.blocks:
-        raise ValueError(f"block {block} not in the file (available: {bins.blocks})")
-    if quantity == "occupancy":
+    mvar = None
+    if variable is not None:
+        mvar = map_variable_info(files[0], variable)
+        for f in files[1:]:
+            map_variable_info(f, variable)
+        if block is not None and int(block) != mvar.block:
+            raise ValueError(f"--block {block}: the variable {variable} is on blocks of {mvar.block}")
+        block = mvar.block
+        if mvar.kind == "first":
+            if animate == "delay" and not average and not (delay is not None and release_time is not None):
+                raise ValueError(f"{variable} has no delay dimension: no delay animation")
+            with xr.open_dataset(files[0], decode_times=False) as ds:
+                dmax = float(ds.attrs["connectivity.max_delay_s"])
+            if abs(bins.delay_end[-1] - dmax) > 1e-6 * dmax:
+                raise ValueError(f"{files[0]}: last delay bin {bins.delay_end[-1]} s != max_delay_s {dmax} s")
+            if delay is not None and abs(delay * DAY - dmax) > 1e-6 * dmax:
+                raise ValueError(f"{variable}: the events are those within the largest delay "
+                                 f"({dmax / DAY:g} d); --delay can only be that delay")
+    else:
+        block = (bins.blocks[0] if bins.blocks else None) if block is None else int(block)
+        if block not in bins.blocks:
+            raise ValueError(f"block {block} not in the file (available: {bins.blocks or 'none'}; "
+                             "maps of condition destinations: --variable)")
+    if mvar is None and quantity == "occupancy":
         with xr.open_dataset(files[0], decode_times=False) as ds:
             if f"occupancy_b{block}" not in ds:
                 raise ValueError(f"{files[0]}: no occupancy (run enoch connectivity with occupancy = true)")
@@ -347,9 +431,23 @@ def compute_frames(paths=None, animate="release", delay=None, release_time=None,
         released0 = ds["released"].values
 
     snapshot = delay is not None and release_time is not None
-    if snapshot:
+    if average and release_time is not None:
+        raise ValueError("--average uses every release bin with complete data (choose them with --period), "
+                         "not --release-time")
+    if snapshot or average:
         animate = "delay"
-    if animate == "release":
+    if average:
+        a = len(bins.delay_end) - 1 if delay is None else delay_index(bins, delay)
+        dsel = [a]
+        ok = usable(bins, bins.delay_end[a]) & (released0 > 0)
+        if period is not None:
+            t0, t1 = (_parse_time(p, bins.time_units) for p in period)
+            ok &= (centre >= min(t0, t1)) & (centre <= max(t0, t1))
+        rbins, weights = np.flatnonzero(ok), None
+        if rbins.size == 0:
+            raise ValueError("no release bin with complete data for this delay and period")
+        frames = dsel
+    elif animate == "release":
         a = len(bins.delay_end) - 1 if delay is None else delay_index(bins, delay)
         ok = usable(bins, bins.delay_end[a]) & (released0 > 0)
         frames = [b for b in range(k, nb - k) if ok[b - k:b + k + 1].all()]
@@ -362,6 +460,8 @@ def compute_frames(paths=None, animate="release", delay=None, release_time=None,
         dsel = [a]
     else:
         dsel = list(range(len(bins.delay_end)))
+        if mvar is not None and mvar.kind == "first":
+            dsel = [len(bins.delay_end) - 1]
         if snapshot:
             dsel = [delay_index(bins, delay)]
         elif delays is not None:
@@ -386,7 +486,7 @@ def compute_frames(paths=None, animate="release", delay=None, release_time=None,
 
     num, den = [], []
     for f in files:
-        counts, released = read_counts(f, quantity, block, dsel, rbins)
+        counts, released = read_counts(f, mvar if mvar is not None else quantity, block, dsel, rbins)
         if animate == "release":
             idx = np.array(frames) - rbins[0]
             n = np.stack([np.tensordot(w, counts[0, i - k:i + k + 1], axes=1) for i in idx])
@@ -403,17 +503,23 @@ def compute_frames(paths=None, animate="release", delay=None, release_time=None,
         ocean = ds[f"ocean_cells_b{block}"].values > 0
         lon, lat = ds[f"lon_b{block}"].values.astype(float), ds[f"lat_b{block}"].values.astype(float)
     values = np.where(ocean[None], values, np.nan)
-    cells = mask_from_file(files[0], 1) if 1 in bins.blocks else None
-    if cells is None:
-        raise ValueError("the file has no block size 1: cell corners unknown")
+    with xr.open_dataset(files[0], decode_times=False) as ds:
+        if "ocean_cells_b1" not in ds:
+            raise ValueError("the file has no block size 1: cell corners unknown")
+    cells = mask_from_file(files[0], 1)
     lonc, latc = block_corners(cells.lon_corner, block), block_corners(cells.lat_corner, block)
 
     def date(t):
         return (_date_string(t, bins.time_units) or f"{t / DAY:.1f} d")[:10]
 
     half = 0.5 * w.sum() * bins.release_bin_s             # half width of the source window [s]
-    if animate == "release":
-        what = f"within {bins.delay_end[dsel[0]] / DAY:g} d" if quantity == "first_arrival" \
+    cumulative = quantity == "first_arrival" if mvar is None else True
+    if average:
+        n_used = rbins.size
+        labels = [f"mean over releases {date(bins.release_start[rbins[0]])} – {date(bins.release_end[rbins[-1]])} "
+                  f"({n_used} bins with complete data) · within {bins.delay_end[dsel[0]] / DAY:g} d"]
+    elif animate == "release":
+        what = f"within {bins.delay_end[dsel[0]] / DAY:g} d" if cumulative \
             else f"at age {bins.delay_end[dsel[0]] / DAY:g} d"
         labels = [f"release {date(centre[b])} ± {half / DAY:g} d · {what}" for b in frames]
     else:
@@ -422,12 +528,17 @@ def compute_frames(paths=None, animate="release", delay=None, release_time=None,
         else:
             c = centre[rbins[k]]
             src = f"release {date(c)} ± {half / DAY:g} d"
-        word = "within" if quantity == "first_arrival" else "at age"
+        word = "within" if cumulative else "at age"
         labels = [f"{src} · {word} {bins.delay_end[a] / DAY:g} d" for a in frames]
     who = f"member {members[0]}" if len(members) == 1 else f"{stat} of {len(members)} members"
     title = f"{label} · {who} · blocks of {block}×{block} cells"
-    qtext = ("fraction of released particles that reached the destination" if quantity == "first_arrival"
-             else "fraction of released particles in the destination")
+    if mvar is not None:
+        title = f"{mvar.name} · {label} · {who}" + (f"\ncondition: {mvar.condition}" if mvar.condition else "")
+        qtext = ("fraction of released particles whose first event is in the cell" if mvar.kind == "first"
+                 else "fraction of released particles that entered the cell\nwhile the condition holds")
+    else:
+        qtext = ("fraction of released particles that reached the destination" if quantity == "first_arrival"
+                 else "fraction of released particles in the destination")
     return Frames(values, labels, lonc, latc, lon, lat, title, qtext)
 
 
@@ -445,7 +556,7 @@ def default_region(fr, pad=0.05):
 def connectivity_figure(paths=None, animate=None, delay=None, release_time=None, window=None, period=None,
                         delays=None, block=None, quantity=None, members=None, stat=None, label=None,
                         region=None, grid=None, vmin=None, vmax=None, frame=None, fps=None, dpi=None,
-                        title=None, output=None):
+                        title=None, output=None, variable=None, average=None):
     """Write the animation (.gif, .mp4) or one frame (.png). Unset arguments
     take the values of `DEFAULTS`. Returns the Frames drawn."""
     args = dict(DEFAULTS)
@@ -453,12 +564,17 @@ def connectivity_figure(paths=None, animate=None, delay=None, release_time=None,
                                        window=window, period=period, delays=delays, block=block,
                                        quantity=quantity, members=members, stat=stat, label=label,
                                        region=region, grid=grid, vmin=vmin, vmax=vmax, frame=frame, fps=fps,
-                                       dpi=dpi, title=title, output=output).items() if v is not None})
+                                       dpi=dpi, title=title, output=output, variable=variable,
+                                       average=average).items() if v is not None})
+    if args["variable"] is not None and quantity is not None:
+        raise ValueError("--quantity applies to the cell destinations, not to --variable")
+    if args["average"] and not args["output"].endswith(".png"):
+        raise ValueError("--average draws one map: give a .png output")
     if args["fps"] < 1:
         raise ValueError("fps must be ≥ 1")
     fr = compute_frames(args["paths"], args["animate"], args["delay"], args["release_time"], args["window"],
                         args["period"], args["delays"], args["block"], args["quantity"], args["members"],
-                        args["stat"], args["label"])
+                        args["stat"], args["label"], args["variable"], args["average"])
     region = tuple(args["region"]) if args["region"] else default_region(fr)
     if not (region[0] < region[1] and region[2] < region[3]):
         raise ValueError(f"region must be LON0 < LON1, LAT0 < LAT1, got {region}")
@@ -553,13 +669,19 @@ def main(argv=None):
                    help="source window [days], centred, multiple of the release bin width "
                         "(default: one release bin)")
     p.add_argument("--period", nargs=2, metavar=("FIRST", "LAST"),
-                   help="release animation: first and last source times drawn, 'YYYY-MM-DD' "
-                        "(default: all with complete data)")
+                   help="release animation: first and last source times drawn; --average: release bins "
+                        "averaged, 'YYYY-MM-DD' (default: all with complete data)")
     p.add_argument("--delays", type=float, nargs=2, metavar=("D0", "D1"),
                    help="delay animation: first and last delays drawn [days] (default: all)")
     p.add_argument("--block", type=int, help="destination block size of the file (default: the smallest)")
-    p.add_argument("--quantity", choices=QUANTITIES, default=d["quantity"],
+    p.add_argument("--quantity", choices=QUANTITIES,
                    help="first_arrival: reached within the delay (default); occupancy: present at that age")
+    p.add_argument("--variable",
+                   help="map of a destination defined by a condition: map_first_<name>_b<n> (cell of the "
+                        "first event, within the largest delay) or map_arrival_<name>_b<n>")
+    p.add_argument("--average", action="store_true",
+                   help="one map (.png) over every release bin with complete data at the delay "
+                        "(within --period if given)")
     p.add_argument("--members", type=int, nargs="+", help="members (default: all found)")
     p.add_argument("--stat", choices=STATS, default=d["stat"],
                    help="ensemble statistic over the members (default: mean)")
@@ -582,7 +704,8 @@ def main(argv=None):
                              window=a.window, period=a.period, delays=a.delays, block=a.block,
                              quantity=a.quantity, members=a.members, stat=a.stat, label=a.label,
                              region=a.region, grid=a.grid, vmin=a.vmin, vmax=a.vmax, frame=a.frame,
-                             fps=a.fps, dpi=a.dpi, title=a.title, output=a.output)
+                             fps=a.fps, dpi=a.dpi, title=a.title, output=a.output, variable=a.variable,
+                             average=a.average)
     n = len(fr.drawn)
     print(f"wrote {a.output} ({n} frame{'s' if n > 1 else ''})")
 
