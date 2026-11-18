@@ -144,6 +144,32 @@ class TestArrival(unittest.TestCase):
             compute([self.d], "box", average=True, depth_step=10, depth_max=50)
         self.assertTrue(any("outside the depth bins" in str(x.message) for x in wl))
 
+    def test_negative_depth_in_first_bin(self):
+        p = os.path.join(self.d, "conn_x_m1.nc")
+        with xr.open_dataset(p, decode_times=False) as ds:
+            ds = ds.load()
+        z = ds["box_depth"].values.copy()
+        idx = np.flatnonzero(np.isfinite(z))[:200]
+        z[idx] = -0.5
+        ds["box_depth"] = (("particle",), z)
+        ds.to_netcdf(p)
+        b, a, zk = self.known[1]
+        zk = zk.copy()
+        zk[idx] = 0.0                                                                # expected: first bin
+        self.known[1] = (b, a, zk)
+        with warnings.catch_warnings(record=True) as wl:
+            warnings.simplefilter("always")
+            res = compute([self.d], "box", average=True, plots=["time", "depth", "joint"], depth_step=10,
+                          depth_max=100, delay_step=10)
+        self.assertTrue(any("negative depth" in str(x.message) for x in wl))
+        self.assertFalse(any("outside the depth bins" in str(x.message) for x in wl))
+        w = res["windows"][0]
+        rb = w["rbins"]
+        cdf, pdf, joint = self.ref(1, rb, w["weights"], ND - 1, np.arange(0, 101, 10.0), k=2)
+        np.testing.assert_allclose(w["depth"][0], pdf, rtol=1e-12)
+        np.testing.assert_allclose(w["joint"][0], joint, rtol=1e-12, atol=1e-15)
+        np.testing.assert_allclose((w["depth"][0] * 10).sum(), w["time"][0, -1], rtol=1e-12)
+
     def test_figure_and_cli(self):
         out = os.path.join(self.d, "f_{name}_{date}.png")
         main([self.d, "--destination", "box", "--release-time", "2000-01-13", "2000-01-23", "--window", "10",

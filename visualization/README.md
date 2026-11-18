@@ -365,7 +365,9 @@ R = Σ_b w_b released(b)):
   delay bin.
 - **Depth bins:** from 0 to `--depth-max` (default: the deepest arrival,
   rounded up) by `--depth-step` (default: a 1-2-5 step giving about 40
-  bins). Arrivals outside the bins are reported in a warning.
+  bins). Negative depths (particle above z = 0 when the free surface is
+  raised; depth is positive down) are counted in the first bin, with a
+  warning. Arrivals deeper than `--depth-max` are reported in a warning.
 - **Source windows:** `--release-time DATE ...` (one figure per date,
   `{date}` in `-o`; `--window` as in `enoch_viz.connectivity`) or
   `--average` (within `--period`). Complete data only: every release bin

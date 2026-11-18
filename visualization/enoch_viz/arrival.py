@@ -29,7 +29,8 @@ bins b with weights w_b; R = Σ_b w_b released(b)):
 
       p(z) = Σ_b w_b n(z, b) / (R Δz)   [1/m],
 
-  so that Σ p Δz = F(D_max).
+  so that Σ p Δz = F(D_max). Depth is positive down; a negative depth (particle
+  above z = 0 when the free surface is raised) is counted in the first bin.
 - **Joint** (``joint``, table): fraction of the released particles per bin
   of (delay, depth) (delay bins of ``--delay-step``, a multiple of the delay
   bin of the file), shown for the ensemble statistic.
@@ -242,6 +243,14 @@ def compute(paths=None, destination=None, release_time=None, window=None, averag
             tab.append(read_table(f, destination))
 
     if need_table:
+        # Negative depths (particle above z = 0 when the free surface is raised; positive down)
+        # are counted in the first depth bin: depth clipped at 0 (NaN kept).
+        neg = [np.count_nonzero(z[(a >= 1) & (a <= a_max + 1) & (b >= 0)] < 0) for b, a, z in tab]
+        if sum(neg):
+            zneg = min(float(np.nanmin(z[(a >= 1) & (a <= a_max + 1) & (b >= 0)], initial=0.0)) for b, a, z in tab)
+            warnings.warn(f"{sum(neg)} arrivals (all members and release bins) have a negative depth "
+                          f"(down to {zneg:.3g} m, free surface above z = 0): counted in the first depth bin")
+            tab = [(b, a, np.where(z < 0, 0.0, z)) for b, a, z in tab]
         zall = np.concatenate([z[(a >= 1) & (a <= a_max + 1) & (b >= 0)] for b, a, z in tab])
         if zall.size and not np.isfinite(zall).any():
             raise ValueError(f"{destination}_depth is NaN: the trajectories have no depth")
@@ -254,7 +263,7 @@ def compute(paths=None, destination=None, release_time=None, window=None, averag
         edges = np.arange(0.0, zmax + 0.5 * dz, dz)
         if edges.size < 2:
             raise ValueError("depth bins: need depth_max > 0")
-        outside = np.count_nonzero(zall > edges[-1]) + np.count_nonzero(zall < 0) + np.count_nonzero(~np.isfinite(zall))
+        outside = np.count_nonzero(zall > edges[-1]) + np.count_nonzero(~np.isfinite(zall))
         if outside:
             warnings.warn(f"{outside} of {zall.size} arrivals (all members and release bins) are outside the "
                           f"depth bins 0–{edges[-1]:g} m and are not in the depth distributions")
