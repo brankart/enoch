@@ -5,6 +5,7 @@ by a condition (e.g. an area), from the files of ``enoch connectivity``.
         [--release-time DATE ... | --average] [--window DAYS] [--period DATE DATE]
         [--max-delay DAYS] [--plots time depth joint] [--depth-step M] [--depth-max M]
         [--delay-step DAYS] [--conditional] [--members M ...] [--stat median | mean]
+        [--no-markers]
         [-o arrival_{name}_{date}.png]
 
 The destination is one written with ``count = "first"`` and no reset, e.g.
@@ -85,6 +86,7 @@ DEFAULTS = {
     "members": None,
     "stat": "median",
     "label": None,
+    "markers": True,            # time panel: a marker per point when there are at most 40 points
     "dpi": 110,
     "output": "arrival_{name}_{date}.png",
 }
@@ -375,7 +377,7 @@ def arrival_figure(paths=None, output=None, dpi=None, **kw):
                 style.apply(ax)
                 if p == "time":
                     x = wres["delay_end_days"]                     # F is known at the ends of the delay bins
-                    mk = dict(marker="o", markersize=2.5) if x.size <= 40 else {}
+                    mk = dict(marker="o", markersize=2.5) if args["markers"] and x.size <= 40 else {}
                     for i in range(nm):
                         ax.plot(x, wres["time"][i], **mst[i], **mk)
                     ax.plot(x, wres["time_stat"], label=f"{res['stat']} of {nm} members", **sst, **mk)
@@ -444,6 +446,8 @@ def main(argv=None):
     p.add_argument("--members", type=int, nargs="+", help="members (default: all)")
     p.add_argument("--stat", choices=STATS, default=d["stat"], help="ensemble statistic (default: median)")
     p.add_argument("--label", help="label of the particles (default: that of the files)")
+    p.add_argument("--no-markers", dest="markers", action="store_false",
+                   help="time panel: lines only (default: a marker per point when there are at most 40 points)")
     p.add_argument("--dpi", type=int, default=d["dpi"])
     p.add_argument("-o", "--output", default=d["output"],
                    help="output .png; {name}, {date} replaced (default arrival_{name}_{date}.png)")
@@ -452,7 +456,8 @@ def main(argv=None):
                                 release_time=a.release_time, window=a.window, average=a.average,
                                 period=a.period, max_delay=a.max_delay, plots=a.plots,
                                 depth_step=a.depth_step, depth_max=a.depth_max, delay_step=a.delay_step,
-                                conditional=a.conditional, members=a.members, stat=a.stat, label=a.label)
+                                conditional=a.conditional, members=a.members, stat=a.stat, label=a.label,
+                                markers=a.markers)
     for f in written:
         print(f"wrote {f}")
 

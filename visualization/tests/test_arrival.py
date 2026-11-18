@@ -6,9 +6,11 @@ import os
 import tempfile
 import unittest
 import warnings
+from unittest import mock
 
 import numpy as np
 import xarray as xr
+from matplotlib.axes import Axes
 from PIL import Image
 
 from enoch_viz.arrival import arrival_figure, compute, main, read_table
@@ -177,6 +179,21 @@ class TestArrival(unittest.TestCase):
         for date in ("2000-01-13", "2000-01-23"):
             with Image.open(os.path.join(self.d, f"f_box_{date}.png")) as im:
                 self.assertGreater(im.size[0], 300)
+
+    def test_no_markers(self):
+        orig = Axes.plot
+        for extra, expect in (([], True), (["--no-markers"], False)):
+            calls = []
+
+            def spy(ax, *a, **k):
+                calls.append("marker" in k)
+                return orig(ax, *a, **k)
+
+            with mock.patch.object(Axes, "plot", spy):
+                main([self.d, "--destination", "box", "--average", "--plots", "time", "--dpi", "90",
+                      "-o", os.path.join(self.d, "m.png")] + extra)
+            self.assertEqual(len(calls), 4)                                          # 3 members + statistic
+            self.assertTrue(all(c == expect for c in calls), extra)
 
 
 if __name__ == "__main__":

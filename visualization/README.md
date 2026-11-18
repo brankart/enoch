@@ -359,6 +359,8 @@ R = Σ_b w_b released(b)):
   again a CDF.
 - **`--conditional`:** divides by the arrivals within the largest delay
   instead of R (F ends at 1, Σ p Δz = 1).
+- **Markers:** the time panel has a marker at each delay-bin end (where F is
+  known) when there are at most 40 points; `--no-markers` draws lines only.
 - **Delays of the table:** the delay bin rule of `enoch connectivity`
   (⌈τ/Δ − 10⁻⁹⌉), so that the table reproduces `event_<name>` exactly
   (checked on the Po files); `--delay-step` (joint) is a multiple of the
