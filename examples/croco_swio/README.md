@@ -27,6 +27,19 @@ sh run.sh                                   # seed, advect, connectivity, figure
 julia -t auto --project=../.. checks.jl     # consistency checks
 ```
 
+Arrival time and arrival depth at areas (after `run.sh`):
+
+```sh
+julia -t auto --project=../.. ../../bin/enoch.jl connectivity connectivity_areas.toml
+cd ../../visualization && python -m enoch_viz.arrival ../examples/croco_swio/work/connectivity_areas \
+    --destination south_box --release-time 2018-01-01 --max-delay 8 --plots time depth joint --depth-step 2
+```
+
+`connectivity_areas.toml` defines three example boxes next to the Mascarene
+release site (destinations `in <area>` with `table = true`; no cell maps).
+`--max-delay 8`: the release bin of 1 day is complete for 8 days only (the
+run lasts 9 days).
+
 `checks.jl` verifies, on the real fields: one-step horizontal speed and
 direction against the interpolated (u, v); the particle vertical velocity
 against the true vertical velocity `w` diagnosed by CROCO (independent of

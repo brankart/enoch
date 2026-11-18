@@ -1,0 +1,42 @@
+# Arrival time and arrival depth at destinations defined by an area (CROCO
+# SWIO example, after run.sh): first entry of the particles into the ocean
+# cells of each area, with the per-particle table (time, position and depth
+# of the first entry). Figures: python -m enoch_viz.arrival (visualization).
+# The areas are example boxes around the release site of the Mascarene
+# basin (57 E, 20 S): adjust them (polygons, one "lon lat" per line in a
+# file, or inline [[lon, lat], ...]; an area is the set of ocean model cells
+# whose T point is inside the polygon).
+
+[input]
+trajectory_files = "work/output/traj_{label}_m{member}.nc"
+grid_file = "data/croco_grid_swio2.nc"
+grid_type = "croco"
+vertical_file = "data/001swio_test_avg.nc"
+
+[ensemble]
+members = [1, 2]
+member_digits = 3
+
+[particles]
+labels = ["sites"]
+
+[connectivity]
+destination = "none"       # only the destinations below (no cell maps)
+detection = "segments"
+release_bin_s = 86400.0    # 1 day
+delay_bin_s = 86400.0      # 1 day: resolution of the arrival-time CDF (the table keeps the exact times)
+max_delay_s = 777600.0     # 9 days (the run duration)
+
+[destinations]
+east_box  = { condition = "in east_box",  table = true }
+west_box  = { condition = "in west_box",  table = true }
+south_box = { condition = "in south_box", table = true }
+
+[areas]
+east_box  = [[57.3, -20.6], [57.9, -20.6], [57.9, -19.4], [57.3, -19.4]]
+west_box  = [[56.1, -20.6], [56.7, -20.6], [56.7, -19.4], [56.1, -19.4]]
+south_box = [[56.4, -21.2], [57.6, -21.2], [57.6, -20.6], [56.4, -20.6]]
+
+[output]
+directory = "work/connectivity_areas"
+overwrite = true

@@ -332,6 +332,47 @@ gives the condition (attribute of the variable). `--block`, `--quantity`,
 written with `destination = "none"` (no map variable). Po, 10 members, one
 variable at 730 days: about 2 s.
 
+## Arrival time and arrival depth at a destination (`enoch_viz.arrival`)
+
+```sh
+# Two source windows of 30 days: arrival-time CDF, arrival-depth density, joint (delay, depth)
+python -m enoch_viz.arrival work/connectivity --destination otranto --release-time 1990-01-15 2005-07-15 \
+    --window 30 --plots time depth joint -o "otranto_{date}.png"
+# All release bins with complete data; distributions among the particles that arrived within 2 years
+python -m enoch_viz.arrival work/connectivity --destination otranto --average --max-delay 730 \
+    --conditional --depth-step 25 -o "otranto_{date}.png"
+```
+
+For a destination defined by a condition with `count = "first"` and no
+reset (typically an area: `box = { condition = "in box", table = true }`),
+per member and source window (release bins b, weights w_b,
+R = Σ_b w_b released(b)):
+
+| Panel | Source | Quantity |
+|---|---|---|
+| `time` | `event_<name>` (no table needed) | F(D) = Σ_b w_b Σ_{delay_end ≤ D} event / R at the ends of the delay bins: fraction of the released particles arrived within D |
+| `depth` | per-particle table (`<name>_time`, `<name>_depth`, `particle_release_time`) | p(z) = Σ_b w_b n(z, b) / (R Δz) [1/m] for the arrivals within the largest delay; Σ p Δz = F(D_max) |
+| `joint` | per-particle table | fraction of the released particles per (delay, depth) bin, ensemble statistic, log colours |
+
+- **Members and ensemble:** one thin curve per member and the pointwise
+  `--stat` (`median` by default, or `mean`); the pointwise median of CDFs is
+  again a CDF.
+- **`--conditional`:** divides by the arrivals within the largest delay
+  instead of R (F ends at 1, Σ p Δz = 1).
+- **Delays of the table:** the delay bin rule of `enoch connectivity`
+  (⌈τ/Δ − 10⁻⁹⌉), so that the table reproduces `event_<name>` exactly
+  (checked on the Po files); `--delay-step` (joint) is a multiple of the
+  delay bin.
+- **Depth bins:** from 0 to `--depth-max` (default: the deepest arrival,
+  rounded up) by `--depth-step` (default: a 1-2-5 step giving about 40
+  bins). Arrivals outside the bins are reported in a warning.
+- **Source windows:** `--release-time DATE ...` (one figure per date,
+  `{date}` in `-o`; `--window` as in `enoch_viz.connectivity`) or
+  `--average` (within `--period`). Complete data only: every release bin
+  used must have all its particles followed for `--max-delay`.
+- Forward runs only for the table panels.
+- Po, 30 members, `otranto`, 2 windows with the three panels: 18 s.
+
 ## Tests
 
 ```sh
