@@ -5,7 +5,7 @@ by a condition (e.g. an area), from the files of ``enoch connectivity``.
         [--release-time DATE ... | --average] [--window DAYS] [--period DATE DATE]
         [--max-delay DAYS] [--plots time depth joint] [--depth-step M] [--depth-max M]
         [--delay-step DAYS] [--conditional] [--members M ...] [--stat median | mean]
-        [--no-markers]
+        [--vmin V] [--vmax V] [--no-markers]
         [-o arrival_{name}_{date}.png]
 
 The destination is one written with ``count = "first"`` and no reset, e.g.
@@ -86,6 +86,8 @@ DEFAULTS = {
     "members": None,
     "stat": "median",
     "label": None,
+    "vmin": None,               # joint: colour scale limits (default: smallest and largest positive value)
+    "vmax": None,
     "markers": True,            # time panel: a marker per point when there are at most 40 points
     "dpi": 110,
     "output": "arrival_{name}_{date}.png",
@@ -354,6 +356,11 @@ def arrival_figure(paths=None, output=None, dpi=None, **kw):
         args["output"] = output
     if dpi is not None:
         args["dpi"] = dpi
+    vmin, vmax = args["vmin"], args["vmax"]
+    if (vmin is not None and not vmin > 0) or (vmax is not None and not vmax > 0):
+        raise ValueError("vmin and vmax must be > 0 (logarithmic colour scale)")
+    if vmin is not None and vmax is not None and not vmin < vmax:
+        raise ValueError("vmin must be smaller than vmax")
     res = compute(paths, args["destination"], args["release_time"], args["window"], args["average"],
                   args["period"], args["max_delay"], args["plots"], args["depth_step"], args["depth_max"],
                   args["delay_step"], args["conditional"], args["members"], args["stat"], args["label"])
@@ -404,9 +411,16 @@ def arrival_figure(paths=None, output=None, dpi=None, **kw):
                     else:
                         cmap = style.SEQUENTIAL_WIDE_CMAP.copy()
                         cmap.set_bad((0, 0, 0, 0))
+                        lo = vmin if vmin is not None else min(v.min(), vmax) if vmax is not None else v.min()
+                        hi = vmax if vmax is not None else max(v.max(), vmin) if vmin is not None else v.max()
+                        if not lo < hi:
+                            hi = lo * 10
+                        # values outside [lo, hi] take the end colours; the colour bar shows an arrow
+                        ext = {(False, False): "neither", (True, False): "min", (False, True): "max",
+                               (True, True): "both"}[(bool(v.min() < lo), bool(v.max() > hi))]
                         m = ax.pcolormesh(wres["joint_delay_edges_days"], wres["depth_edges"], v.T,
-                                          cmap=cmap, norm=LogNorm(vmin=v.min(), vmax=v.max()), shading="flat")
-                        bar = fig.colorbar(m, ax=ax, shrink=0.9, pad=0.02)
+                                          cmap=cmap, norm=LogNorm(vmin=lo, vmax=hi), shading="flat")
+                        bar = fig.colorbar(m, ax=ax, shrink=0.9, pad=0.02, extend=ext)
                         bar.set_label(f"fraction {norm_txt} per bin ({res['stat']})", color=style.INK_SECONDARY)
                         bar.outline.set_edgecolor(style.BASELINE)
                     ax.set_ylim(wres["depth_edges"][-1], 0)
@@ -446,6 +460,8 @@ def main(argv=None):
     p.add_argument("--members", type=int, nargs="+", help="members (default: all)")
     p.add_argument("--stat", choices=STATS, default=d["stat"], help="ensemble statistic (default: median)")
     p.add_argument("--label", help="label of the particles (default: that of the files)")
+    p.add_argument("--vmin", type=float, help="joint: lower limit of the colour scale (default: smallest value)")
+    p.add_argument("--vmax", type=float, help="joint: upper limit of the colour scale (default: largest value)")
     p.add_argument("--no-markers", dest="markers", action="store_false",
                    help="time panel: lines only (default: a marker per point when there are at most 40 points)")
     p.add_argument("--dpi", type=int, default=d["dpi"])
@@ -457,7 +473,7 @@ def main(argv=None):
                                 period=a.period, max_delay=a.max_delay, plots=a.plots,
                                 depth_step=a.depth_step, depth_max=a.depth_max, delay_step=a.delay_step,
                                 conditional=a.conditional, members=a.members, stat=a.stat, label=a.label,
-                                markers=a.markers)
+                                markers=a.markers, vmin=a.vmin, vmax=a.vmax)
     for f in written:
         print(f"wrote {f}")
 

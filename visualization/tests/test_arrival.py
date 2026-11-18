@@ -195,6 +195,37 @@ class TestArrival(unittest.TestCase):
             self.assertEqual(len(calls), 4)                                          # 3 members + statistic
             self.assertTrue(all(c == expect for c in calls), extra)
 
+    def test_vmin_vmax(self):
+        from matplotlib.colorbar import Colorbar
+        bars = []
+        orig = Colorbar.__init__
+
+        def spy(cb, *a, **k):
+            orig(cb, *a, **k)
+            bars.append(cb)
+
+        w = compute([self.d], "box", average=True, plots=["joint"], depth_step=10, depth_max=100,
+                    delay_step=10)["windows"][0]
+        jmin, jmax = w["joint_stat"][w["joint_stat"] > 0].min(), w["joint_stat"].max()
+        self.assertGreater(jmax / jmin, 1.5)
+        g = np.sqrt(jmin * jmax)                                                     # limits inside the range
+        cases = (([], (jmin, jmax), "neither"),
+                 (["--vmin", repr(float(g / 1.1)), "--vmax", repr(float(g * 1.1))], (g / 1.1, g * 1.1), "both"),
+                 (["--vmax", str(jmax * 2)], (jmin, jmax * 2), "neither"))
+        for extra, lims, ext in cases:
+            bars.clear()
+            with mock.patch.object(Colorbar, "__init__", spy):
+                main([self.d, "--destination", "box", "--average", "--plots", "joint", "--depth-step", "10",
+                      "--depth-max", "100", "--delay-step", "10", "--dpi", "90",
+                      "-o", os.path.join(self.d, "j.png")] + extra)
+            self.assertEqual(len(bars), 1)
+            np.testing.assert_allclose((bars[0].norm.vmin, bars[0].norm.vmax), lims, rtol=1e-6)
+            self.assertEqual(bars[0].extend, ext, extra)
+        for kw in (dict(vmin=0), dict(vmax=-1), dict(vmin=1e-3, vmax=1e-4)):
+            with self.assertRaises(ValueError, msg=str(kw)):
+                arrival_figure([self.d], destination="box", average=True, plots=["joint"],
+                               output=os.path.join(self.d, "j.png"), **kw)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -359,6 +359,10 @@ R = Σ_b w_b released(b)):
   again a CDF.
 - **`--conditional`:** divides by the arrivals within the largest delay
   instead of R (F ends at 1, Σ p Δz = 1).
+- **Joint colour scale:** logarithmic, from the smallest to the largest
+  positive value by default; `--vmin` / `--vmax` fix the limits (e.g.
+  `--vmin 1e-6 --vmax 1e-3`, the same for several figures). Values outside
+  take the end colours, and the colour bar then has an arrow.
 - **Markers:** the time panel has a marker at each delay-bin end (where F is
   known) when there are at most 40 points; `--no-markers` draws lines only.
 - **Delays of the table:** the delay bin rule of `enoch connectivity`
