@@ -178,6 +178,12 @@ python -m enoch_viz.connectivity work/connectivity --variable map_first_deep600_
     --period 1990-01-01 1999-12-31 --vmin 1e-6 --vmax 1e-2 --region 16.7 19.7 39.8 42.6 -o deep600_1990s.png
 # Moving 1-year window over release time (animation)
 python -m enoch_viz.connectivity work/connectivity --variable map_first_deep600_b1 --window 365 -o deep600.gif
+# First passage below 600 m within 1 year (shorter than max_delay_s: from the per-particle table)
+python -m enoch_viz.connectivity work/connectivity/conn_po_m*.nc --variable map_first_deep600_b1 --average \
+    --delay 365 -o deep600_D365.png
+# Cell maps (first arrival, every particle) averaged over all releases and members, within 90 days
+python -m enoch_viz.connectivity work/connectivity_monthly/conn_monthly_po_m*.nc --average --delay 90 \
+    -o monthly_D90.png
 ```
 
 - **`--variable`** replaces `--quantity` (and fixes the block size, from the
@@ -186,10 +192,22 @@ python -m enoch_viz.connectivity work/connectivity --variable map_first_deep600_
   - `map_first_<name>_b<n>` (`map = "first"`): N(d, b) = particles of bin b
     whose **first event** (first fulfilment of the condition) is in d. The
     variable has no delay dimension: the events are those within the largest
-    delay of the file (`max_delay_s`), so D is that delay (`--delay` may only
-    repeat it; no delay animation). Σ_d C(d) is the fraction of the released
-    particles that fulfilled the condition within D: the map says **where**
-    it happens, it is not the probability of reaching d.
+    delay of the file (`max_delay_s`), so D is that delay by default (no delay
+    animation). Σ_d C(d) is the fraction of the released particles that
+    fulfilled the condition within D: the map says **where** it happens, it
+    is not the probability of reaching d.
+  - **Shorter delay** (`--delay` D < `max_delay_s`, the end of a delay bin):
+    needs the per-particle table of the destination (`table = true`, no
+    `reset`). N(d, b) is rebuilt from `<name>_time`, `<name>_lon`,
+    `<name>_lat` and `particle_release_time`: events whose delay bin is ≤
+    that of D (the bin rule of `event_<name>`), in the model cell of the
+    event position (inverse bilinear map of the T points, as in the Julia
+    code; ocean cells only). Forward runs only. Checked on the Po files:
+    per release bin, Σ_d N = Σ_{a ≤ D} `event_<name>` exactly; at
+    D = `max_delay_s`, the same map as `map_first_<name>_b1` except about
+    4·10⁻⁵ of the events placed in a neighbouring cell (positions on a cell
+    edge: Float32 positions, interpolated in lon/lat, while the Julia code
+    uses the path in index space).
   - `map_arrival_<name>_b<n>` (`map = "arrival"`): first entry into d while
     the condition holds, cumulated over the delays like `first_arrival`.
 - **`--average`** (`.png`): one map whose source window is every release bin
@@ -198,6 +216,8 @@ python -m enoch_viz.connectivity work/connectivity --variable map_first_deep600_
   the releases weighted by the particles released, then `--stat` over the
   members. It also applies to `first_arrival` / `occupancy`.
 - Po, 10 members, `map_first_deep600_b1` over 2666 release bins: about 3 s.
+  Po, 30 members, from the table (D = 365 d, 2812 bins, external drive):
+  about 30–50 s.
 
 ## Connectivity at chosen locations (curves)
 

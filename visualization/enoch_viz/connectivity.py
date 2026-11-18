@@ -33,10 +33,16 @@ destination d, for one member:
   particles of bin b whose first fulfilment of the condition (first event)
   is in d. It has no delay dimension: the events are those within the
   largest delay of the file (``connectivity.max_delay_s``), so D is that
-  delay (``--delay`` may only repeat it, ``--animate delay`` is refused).
+  delay by default (``--animate delay`` is refused).
   Σ_d C(d) is the fraction of the released particles that fulfilled the
   condition within D: C(d) says where this happens, it is not the
   probability of reaching d.
+  A shorter ``--delay`` D (the end of a delay bin) needs the per-particle
+  table of the destination (``table = true``, no reset): N(d, b) is then
+  rebuilt from the time and position of each first event, keeping the
+  events with a delay bin ≤ that of D (same bin rule as ``event_<name>``),
+  in the model cell of the event position (inverse bilinear map of the T
+  points, as in the Julia code). See ``map_first_from_table``.
 With ``--variable``, the block size is that of the variable name and
 ``--quantity`` / ``--block`` are not used.
 
@@ -272,13 +278,144 @@ def map_variable_info(path, name):
     return MapVariable(name, m[1], m[2], int(m[3]), cond)
 
 
-def read_counts(path, quantity, block, delays, release_bins):
+def _wrap180(x):
+    return (x + 180.0) % 360.0 - 180.0
+
+
+def _inverse_bilinear(L, P, i0, j0, lon, lat):
+    """(a, b) in [0, 1]² of (lon, lat) in the quadrilateral of T points
+    (i0, j0) … (i0 + 1, j0 + 1) (0-based, arrays (y, x)); Newton iterations on
+    the bilinear map in local coordinates (x = cos φ00 · Δλ, y = φ), as
+    `inverse_bilinear` of the Julia CurvilinearCGrid."""
+    c = np.cos(np.deg2rad(P[j0, i0]))
+    l00 = L[j0, i0]
+    x10, x01, x11 = (c * _wrap180(L[j0, i0 + 1] - l00), c * _wrap180(L[j0 + 1, i0] - l00),
+                     c * _wrap180(L[j0 + 1, i0 + 1] - l00))
+    y00, y10, y01, y11 = P[j0, i0], P[j0, i0 + 1], P[j0 + 1, i0], P[j0 + 1, i0 + 1]
+    xt, yt = c * _wrap180(lon - l00), lat
+    a, b = np.full(lon.shape, 0.5), np.full(lon.shape, 0.5)
+    for _ in range(20):
+        fx = a * x10 + b * x01 + a * b * (x11 - x10 - x01) - xt
+        fy = y00 + a * (y10 - y00) + b * (y01 - y00) + a * b * (y11 - y10 - y01 + y00) - yt
+        jxa, jxb = x10 + b * (x11 - x10 - x01), x01 + a * (x11 - x10 - x01)
+        jya, jyb = (y10 - y00) + b * (y11 - y10 - y01 + y00), (y01 - y00) + a * (y11 - y10 - y01 + y00)
+        det = jxa * jyb - jxb * jya
+        det = np.where(det == 0, np.nan, det)
+        da, db = (fx * jyb - fy * jxb) / det, (jxa * fy - jya * fx) / det
+        a, b = a - np.nan_to_num(da), b - np.nan_to_num(db)
+        if np.all(np.abs(np.nan_to_num(da)) + np.abs(np.nan_to_num(db)) < 1e-13):
+            break
+    return a, b
+
+
+def locate(lon_t, lat_t, lon, lat):
+    """Fractional 0-based T-point indices (u along x, v along y) of the positions
+    (lon, lat) on the grid of T points lon_t, lat_t (y, x): inverse of the
+    bilinear map of the T points, found by walking from quadrilateral to
+    quadrilateral (same algorithm as `locate` of the Julia CurvilinearCGrid;
+    the start is an affine fit of the indices instead of its bin locator).
+    Positions outside the grid get extrapolated indices."""
+    L, P = np.asarray(lon_t, float), np.asarray(lat_t, float)
+    ny, nx = L.shape
+    if nx < 2 or ny < 2:
+        raise ValueError("locate needs at least 2 × 2 T points")
+    lon, lat = np.asarray(lon, float), np.asarray(lat, float)
+    jj, ii = np.mgrid[0:ny, 0:nx]
+    lref = L[ny // 2, nx // 2]
+    A = np.column_stack([_wrap180(L.ravel() - lref), P.ravel(), np.ones(L.size)])
+    ci = np.linalg.lstsq(A, ii.ravel().astype(float), rcond=None)[0]
+    cj = np.linalg.lstsq(A, jj.ravel().astype(float), rcond=None)[0]
+    B = np.column_stack([_wrap180(lon - lref), lat, np.ones(lon.size)])
+    i0 = np.clip(np.floor(B @ ci), 0, nx - 2).astype(np.int64)
+    j0 = np.clip(np.floor(B @ cj), 0, ny - 2).astype(np.int64)
+    a, b = np.zeros(lon.size), np.zeros(lon.size)
+    todo = np.arange(lon.size)
+    tol = 1e-9
+    for _ in range(nx + ny + 10):
+        if todo.size == 0:
+            break
+        aa, bb = _inverse_bilinear(L, P, i0[todo], j0[todo], lon[todo], lat[todo])
+        a[todo], b[todo] = aa, bb
+        di = np.where(aa < -tol, -1, np.where(aa > 1 + tol, 1, 0))
+        dj = np.where(bb < -tol, -1, np.where(bb > 1 + tol, 1, 0))
+        ni, nj = np.clip(i0[todo] + di, 0, nx - 2), np.clip(j0[todo] + dj, 0, ny - 2)
+        moved = (ni != i0[todo]) | (nj != j0[todo])        # unchanged: inside, or outside the grid (extrapolate)
+        i0[todo], j0[todo] = ni, nj
+        todo = todo[moved]
+    return i0 + a, j0 + b
+
+
+def table_variables(path, mvar):
+    """Names of the per-particle table variables of the destination of `mvar`
+    (time, lon, lat of the first event; release time), or None if the file has
+    no such table (one slot per particle, i.e. without reset)."""
+    names = [f"{mvar.destination}_time", f"{mvar.destination}_lon", f"{mvar.destination}_lat",
+             "particle_release_time"]
+    with xr.open_dataset(path, decode_times=False) as ds:
+        if all(n in ds and ds[n].dims == ("particle",) for n in names):
+            return names
+    return None
+
+
+def map_first_from_table(path, mvar, delay_index_, release_bins):
+    """Counts N(1, release bin, y, x) of map_first_<name>_b<n> restricted to the
+    first events with a delay in the delay bins 1 … delay_index_ + 1, rebuilt
+    from the per-particle table: time, lon, lat of the first event and release
+    time of each particle. The delay bin follows `delay_bin` of the Julia code
+    (bin ⌈τ/Δ − 1e-9⌉, at least 1, τ ≤ max_delay_s), the release bin is
+    [release_start, release_end), and the cell is the model T cell of the event
+    position (inverse bilinear map of the T points lon_b1, lat_b1; ocean cells
+    only), then its block of n × n cells. Also returns released R(b)."""
+    tname, xname, yname, rname = table_variables(path, mvar)
+    with xr.open_dataset(path, decode_times=False) as ds:
+        if str(ds.attrs.get("trajectories.advection.direction", "forward")) != "forward":
+            raise ValueError(f"{path}: delays from the per-particle table are implemented for forward runs only")
+        t = ds[tname].values.astype(float)
+        has = np.isfinite(t)
+        t = t[has]
+        rt = ds[rname].values.astype(float)[has]
+        lon, lat = ds[xname].values.astype(float)[has], ds[yname].values.astype(float)[has]
+        lon_t, lat_t = ds["lon_b1"].values.astype(float), ds["lat_b1"].values.astype(float)
+        ocean = ds["ocean_cells_b1"].values > 0
+        rs, re = ds["release_start"].values.astype(float), ds["release_end"].values.astype(float)
+        dbin = float(ds.attrs["connectivity.delay_bin_s"])
+        dmax = float(ds.attrs["connectivity.max_delay_s"])
+        nd = ds["delay_end"].size
+        released = ds["released"].values.astype(float)
+        nby, nbx = ds[f"y_b{mvar.block}"].size, ds[f"x_b{mvar.block}"].size
+    tau = np.abs(t - rt)
+    abin = np.clip(np.ceil(tau / dbin - 1e-9), 1, nd)
+    keep = (tau <= dmax * (1 + 1e-12)) & (abin <= delay_index_ + 1)
+    b = np.searchsorted(rs, rt, side="right") - 1
+    keep &= (b >= 0) & (rt < re[np.clip(b, 0, rs.size - 1)])
+    pos = np.full(rs.size, -1)
+    pos[np.asarray(release_bins)] = np.arange(len(release_bins))
+    keep &= pos[np.clip(b, 0, rs.size - 1)] >= 0
+    lon, lat, b = lon[keep], lat[keep], b[keep]
+    u, v = locate(lon_t, lat_t, lon, lat)
+    ny, nx = ocean.shape
+    i, j = np.floor(u + 0.5).astype(np.int64), np.floor(v + 0.5).astype(np.int64)
+    inside = (i >= 0) & (i < nx) & (j >= 0) & (j < ny)
+    inside[inside] = ocean[j[inside], i[inside]]
+    n = mvar.block
+    lin = (pos[b[inside]] * nby + j[inside] // n) * nbx + i[inside] // n
+    out = np.bincount(lin, minlength=len(release_bins) * nby * nbx).astype(np.float32)
+    return out.reshape(1, len(release_bins), nby, nbx), released
+
+
+def read_counts(path, quantity, block, delays, release_bins, from_table=False):
     """Counts N(delay index, release bin, y, x) as float64, cumulated over the
     delay bins for first_arrival (and map_arrival variables), at the delay
     indices `delays` and release bins `release_bins` (sorted arrays); and
     released R(release bin). `quantity` may also be a MapVariable; for
     map_first (no delay dimension) `delays` must have one element and the
-    map of the events within the largest delay is returned."""
+    map of the events within the largest delay is returned, or, with
+    `from_table`, the map of the events within that delay rebuilt from the
+    per-particle table (`map_first_from_table`)."""
+    if from_table:
+        if len(delays) != 1:
+            raise ValueError("map_first from the per-particle table: one delay only")
+        return map_first_from_table(path, quantity, int(delays[0]), release_bins)
     if isinstance(quantity, MapVariable):
         name = quantity.name
         cumulate = quantity.kind == "arrival"
@@ -397,6 +534,7 @@ def compute_frames(paths=None, animate="release", delay=None, release_time=None,
                 and b.blocks == bins.blocks and b.time_units == bins.time_units):
             raise ValueError(f"{f}: release bins, delay bins or blocks differ from {files[0]}")
     mvar = None
+    from_table = False
     if variable is not None:
         mvar = map_variable_info(files[0], variable)
         for f in files[1:]:
@@ -412,8 +550,12 @@ def compute_frames(paths=None, animate="release", delay=None, release_time=None,
             if abs(bins.delay_end[-1] - dmax) > 1e-6 * dmax:
                 raise ValueError(f"{files[0]}: last delay bin {bins.delay_end[-1]} s != max_delay_s {dmax} s")
             if delay is not None and abs(delay * DAY - dmax) > 1e-6 * dmax:
-                raise ValueError(f"{variable}: the events are those within the largest delay "
-                                 f"({dmax / DAY:g} d); --delay can only be that delay")
+                if any(table_variables(f, mvar) is None for f in files):
+                    raise ValueError(f"{variable}: the map holds the events within the largest delay "
+                                     f"({dmax / DAY:g} d); a shorter --delay needs the per-particle table "
+                                     f"({mvar.destination}_time, _lon, _lat: table = true, no reset)")
+                delay_index(bins, delay)                                   # the end of a delay bin
+                from_table = True
     else:
         block = (bins.blocks[0] if bins.blocks else None) if block is None else int(block)
         if block not in bins.blocks:
@@ -486,7 +628,8 @@ def compute_frames(paths=None, animate="release", delay=None, release_time=None,
 
     num, den = [], []
     for f in files:
-        counts, released = read_counts(f, mvar if mvar is not None else quantity, block, dsel, rbins)
+        counts, released = read_counts(f, mvar if mvar is not None else quantity, block, dsel, rbins,
+                                       from_table=from_table)
         if animate == "release":
             idx = np.array(frames) - rbins[0]
             n = np.stack([np.tensordot(w, counts[0, i - k:i + k + 1], axes=1) for i in idx])
@@ -536,6 +679,8 @@ def compute_frames(paths=None, animate="release", delay=None, release_time=None,
         title = f"{mvar.name} · {label} · {who}" + (f"\ncondition: {mvar.condition}" if mvar.condition else "")
         qtext = ("fraction of released particles whose first event is in the cell" if mvar.kind == "first"
                  else "fraction of released particles that entered the cell\nwhile the condition holds")
+        if from_table:
+            title = title.replace(f" · {who}", f" · {who} · per-particle table", 1)
     else:
         qtext = ("fraction of released particles that reached the destination" if quantity == "first_arrival"
                  else "fraction of released particles in the destination")

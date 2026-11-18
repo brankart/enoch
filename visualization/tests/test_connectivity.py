@@ -12,7 +12,7 @@ import xarray as xr
 from PIL import Image
 
 from enoch_viz.connectivity import (DEFAULTS, block_corners, compute_frames, connectivity_figure,
-                                    find_count_files, main, mask_from_file, read_bins, usable,
+                                    find_count_files, locate, main, mask_from_file, read_bins, usable,
                                     window_weights)
 
 DAY = 86400.0
@@ -385,6 +385,122 @@ class TestConditionMaps(unittest.TestCase):
         self.assertTrue(os.path.exists(gif) and len(fr.drawn) > 1)
         self.assertFalse(DEFAULTS["average"])
         self.assertIsNone(DEFAULTS["variable"])
+
+
+def add_table(path, member, n=4000):
+    """Per-particle table of destination `deep` (as written with table = true):
+    release time, time, lon, lat of the first event (NaN: none). Event positions
+    are inside known cells (0.45 cell from the centre at most) of the regular
+    test grid lon = 30 + 0.5 i, lat = −20 + 0.5 j. Returns the known
+    (release bin, delay bin 1-based or 0 for none, j, i)."""
+    rng = np.random.default_rng(member)
+    rt = START + rng.uniform(0, NB * BIN, n)
+    tau = rng.uniform(0, ND * BIN, n)
+    tau[:10] = BIN * (np.arange(10) % (ND + 1))                         # exact bin ends, and 0
+    none = rng.random(n) < 0.2
+    i, j = rng.integers(0, NX, n), rng.integers(0, NY, n)
+    u, v = i + rng.uniform(-0.45, 0.45, n), j + rng.uniform(-0.45, 0.45, n)
+    t = np.where(none, np.nan, rt + tau)
+    with xr.open_dataset(path, decode_times=False) as ds:
+        ds = ds.load()
+    ds["particle_release_time"] = (("particle",), rt)
+    ds["deep_time"] = (("particle",), t)
+    ds["deep_lon"] = (("particle",), np.where(none, np.nan, 30.0 + 0.5 * u).astype(np.float32))
+    ds["deep_lat"] = (("particle",), np.where(none, np.nan, -20.0 + 0.5 * v).astype(np.float32))
+    ds.to_netcdf(path)
+    b = ((rt - START) // BIN).astype(int)
+    a = np.where(none, 0, np.clip(np.ceil(tau / BIN - 1e-9), 1, ND)).astype(int)
+    return b, a, j, i
+
+
+class TestTable(unittest.TestCase):
+    """map_first at a delay shorter than max_delay_s, from the per-particle table."""
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.d = self.dir.name
+        self.known = {}
+        for m in (1, 2):
+            p = os.path.join(self.d, f"conn_po_m{m}.nc")
+            write_condition_map_file(p, m)
+            self.known[m] = add_table(p, m)
+        self.bins = read_bins(os.path.join(self.d, "conn_po_m1.nc"))
+
+    def tearDown(self):
+        self.dir.cleanup()
+
+    def ref(self, delay_bins, rbins):
+        fr = []
+        for m in (1, 2):
+            b, a, j, i = self.known[m]
+            sel = (a >= 1) & (a <= delay_bins) & np.isin(b, rbins) & ~((j == 0) & (i == 0))   # (0, 0): land
+            n = np.zeros((NY, NX))
+            np.add.at(n, (j[sel], i[sel]), 1)
+            fr.append(n / released(m)[rbins].sum())
+        fr = np.mean(fr, axis=0)
+        fr[0, 0] = np.nan
+        return fr
+
+    def test_average_from_table(self):
+        for D in (5, 10, 15):
+            fr = compute_frames([self.d], variable="map_first_deep_b1", average=True, delay=D)
+            rb = np.flatnonzero(usable(self.bins, D * DAY))
+            np.testing.assert_allclose(fr.values[0], self.ref(D // 5, rb), rtol=1e-12)
+            self.assertIn("per-particle table", fr.title)
+        # within a period
+        fr = compute_frames([self.d], variable="map_first_deep_b1", average=True, delay=10,
+                            period=("2000-01-08", "2000-01-25"))
+        centre = 0.5 * (self.bins.release_start + self.bins.release_end)
+        rb = np.flatnonzero(usable(self.bins, 10 * DAY) & (centre >= 7 * DAY) & (centre <= 24 * DAY))
+        np.testing.assert_allclose(fr.values[0], self.ref(2, rb), rtol=1e-12)
+        # the largest delay still reads the map variable (not the table)
+        fr = compute_frames([self.d], variable="map_first_deep_b1", average=True)
+        self.assertNotIn("per-particle table", fr.title)
+
+    def test_release_animation_from_table(self):
+        fr = compute_frames([self.d], variable="map_first_deep_b1", delay=10)
+        ok = usable(self.bins, 10 * DAY)
+        frames = [b for b in range(NB) if ok[b]]
+        self.assertEqual(fr.values.shape[0], len(frames))
+        for n, b in enumerate(frames):
+            np.testing.assert_allclose(fr.values[n], self.ref(2, np.array([b])), rtol=1e-12)
+
+    def test_errors(self):
+        with self.assertRaises(ValueError):                                # not the end of a delay bin
+            compute_frames([self.d], variable="map_first_deep_b1", average=True, delay=7)
+        with self.assertRaises(ValueError):                                # no delay animation
+            compute_frames([self.d], variable="map_first_deep_b1", animate="delay")
+
+    def test_figure(self):
+        png = os.path.join(self.d, "t.png")
+        main([self.d, "--variable", "map_first_deep_b1", "--average", "--delay", "10", "--dpi", "90", "-o", png])
+        with Image.open(png) as im:
+            self.assertGreater(im.size[0], 100)
+
+
+class TestLocate(unittest.TestCase):
+    def test_rotated_stretched_grid(self):
+        """Round trip on a rotated, stretched curvilinear grid: positions made by the
+        bilinear map of known fractional indices are located back."""
+        ny, nx = 30, 40
+        jj, ii = np.mgrid[0:ny, 0:nx].astype(float)
+        th = np.deg2rad(35.0)
+        x = 0.08 * ii + 0.002 * ii ** 1.5
+        y = 0.06 * jj + 0.001 * jj ** 1.5
+        lon = 12.0 + x * np.cos(th) - y * np.sin(th)
+        lat = 40.0 + x * np.sin(th) + y * np.cos(th)
+        rng = np.random.default_rng(3)
+        u, v = rng.uniform(0, nx - 1, 5000), rng.uniform(0, ny - 1, 5000)
+        i0, j0 = np.minimum(u.astype(int), nx - 2), np.minimum(v.astype(int), ny - 2)
+        a, b = u - i0, v - j0
+
+        def bil(A):
+            return ((1 - a) * (1 - b) * A[j0, i0] + a * (1 - b) * A[j0, i0 + 1]
+                    + (1 - a) * b * A[j0 + 1, i0] + a * b * A[j0 + 1, i0 + 1])
+
+        uu, vv = locate(lon, lat, bil(lon), bil(lat))
+        np.testing.assert_allclose(uu, u, atol=1e-9)
+        np.testing.assert_allclose(vv, v, atol=1e-9)
 
 
 if __name__ == "__main__":
