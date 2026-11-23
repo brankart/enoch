@@ -69,7 +69,10 @@ particles): one 60 s Euler step reproduces |(u, v)| dt with relative error
 axis within 0.004° (median, max 0.04°); 5 days forward + 5 days backward
 (RK4, Δt = 900 s) return within 2e-7 m (median, max 0.4 mm) for a median
 net displacement of 28.5 km; members 001 and 002 separate by 0.7–5.9 km
-(median per site) in 5 days.
+(median per site) in 5 days. These files (27 June – 6 July 1979) start
+just after the end of the ensemble perturbation, when the velocities of the
+members are still very close: this separation is not a typical value of the
+spread between members.
 
 ## CROCO grids (`grid_type = "croco"`, `src/Grids/croco_grid.jl`, `src/Fields/croco_velocity.jl`)
 
