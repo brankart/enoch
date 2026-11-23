@@ -14,7 +14,6 @@ two full ensemble experiments (30 members each): CROCO SWIO on CPUs
 
 ## Available tools
 
-From the methods to the technical details:
 - **Seeding** by named methods:
   - Gaussian clouds on the sphere;
   - uniform seeding per unit volume of water in a disc between two depths;
@@ -48,7 +47,8 @@ From the methods to the technical details:
   - uniformity of a uniform seeding on CROCO and NEMO grids (`validation/`).
 - **Parameter files** (TOML):
   - commented templates (`enoch params <step>`);
-  - every parameter is checked before any computation.
+  - every parameter is checked before any computation;
+  - all options, with defaults, units and allowed values: [docs/src/parameter_files.md](docs/src/parameter_files.md).
 - **Input and output:**
   - model file sequences (one file per member and period: `{member}` and `{timetag}` in file names);
   - progressive loading, background reading of the records, optional Float32 storage;
@@ -196,6 +196,20 @@ cd visualization && .venv/bin/python -m unittest discover -s tests
 | `examples/` | complete example runs |
 | `docs/` | documentation (`docs/src`, index in [docs/README.md](docs/README.md)) and decision records (`docs/decisions`) |
 | `visualization/` | Python visualization tools (`enoch_viz`, see its README) |
+
+## Development
+
+The code of EnOCH was written by an AI coding assistant (Anthropic Claude,
+used through the Claude Code command-line tool), under the supervision of
+the authors, who did not write code directly. For each task, the authors gave
+written instructions: scientific specifications, numerical methods, tests to
+run and limits of the task. The assistant returned the code and a report of
+what was done, which checks were run and passed, and which questions
+remained open. Scientific choices (equations, numerical schemes, definitions
+of the diagnostics, parameters) were made or approved by the authors. Every
+development is checked by the tests (`test/`) and the validation cases
+(`validation/`); the main design decisions are recorded in `docs/decisions/`.
+Every commit carries a `Co-Authored-By` line naming the assistant.
 
 ## Licence
 

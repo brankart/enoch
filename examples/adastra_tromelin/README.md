@@ -3,8 +3,7 @@
 Ecological connectivity from Tromelin Island in the 30 members of the CROCO
 South West Indian Ocean (SWIO) ensemble, on the AMD Genoa CPUs of Adastra
 (CINES). This is the CPU counterpart of `examples/jeanzay_po_full` (NEMO,
-GPU). The seeding and advection settings are those of the run made by the
-authors (members 4–30 in one launch, then members 1–3).
+GPU).
 
 - **Seeding** (`seed_tromelin.toml`):
   - a Gaussian cloud centred at 54.525°E, 15.892°S, σ = 0.05° (about 5 km), at 10 m depth;
@@ -50,12 +49,3 @@ installation of Julia and EnOCH on Adastra, see the main README.
   - `run_advect.sbatch` runs the 30 members on 10 nodes (1920 tasks).
 - **Trajectories:** 64 files of about 0.6 GB per member, about 38 GB per member.
 - **Connectivity files:** about 0.55 GB per member (cells) and 0.28 GB per member (areas).
-
-## Differences from the authors' run
-
-- The run was made in two launches: members 4–30 on 9 nodes, then members 1–3. Here, the 30 members run in one launch.
-- The comments of the configuration files are updated: release window, connectivity delays.
-- **`run_connectivity.sbatch` is new:**
-  - The layout of the authors' script asked for 192 tasks of 64 cores per node, which does not fit on a node.
-  - The new layout (30 tasks of 12 cores on 2 nodes) has not been run, and its run time is not measured.
-- **`connectivity_areas.toml` is rebuilt** from the area coordinates and bins described for this experiment; the original file of that run is not in the repository.
