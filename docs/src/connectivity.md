@@ -145,11 +145,24 @@ output variables.
 
 ### Conditions
 
-    condition := or ;  or := and { "or" and } ;  and := unary { "and" unary }
-    unary     := "not" unary | "(" condition ")" | atom
-    atom      := "true" | variable op number | variable "in" "[" a "," b "]"
-               | "month" "in" "{" m1, m2, ... "}" | "in" area
-    op        := < | <= | > | >=
+Each line below defines a rule of the grammar. Quoted words are typed as
+written; `{ ... }` means "repeated zero or more times"; `|` separates
+alternatives.
+
+    condition   := disjunction
+    disjunction := conjunction { "or" conjunction }
+    conjunction := unary { "and" unary }
+    unary       := "not" unary | "(" condition ")" | atom
+    atom        := "true" | variable op number | variable "in" "[" a "," b "]"
+                 | "month" "in" "{" m1, m2, ... "}" | "in" area
+    op          := < | <= | > | >=
+
+In words: a condition is one or more conjunctions joined by `or`, and a
+conjunction is one or more terms joined by `and`. So `not` binds tightest,
+then `and`, then `or`, and parentheses override: `a or b and c` means
+`a or (b and c)`. Examples: `"in otranto and depth > 400"`,
+`"depth > 600 and month in {12, 1, 2, 3}"`,
+`"not in otranto and (depth > 800 or voavt > 1)"`.
 
 | Variable | Meaning |
 |---|---|
