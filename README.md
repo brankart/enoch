@@ -199,9 +199,11 @@ cd visualization && .venv/bin/python -m unittest discover -s tests
 
 ## Development
 
-The code of EnOCH was written by an AI coding assistant (Anthropic Claude,
-used through the Claude Code command-line tool), under the supervision of
-the authors, who did not write code directly. For each task, the authors gave
+The code of EnOCH was written by an AI coding assistant, Claude Opus 5.5
+(Anthropic), used through the Claude Code command-line tool, under the
+supervision of the authors, who did not write code directly. A smaller model
+of the same family (Claude Haiku 5.5) was used by the tool for auxiliary
+tasks, such as web searches and summaries of web pages. For each task, the authors gave
 written instructions: scientific specifications, numerical methods, tests to
 run and limits of the task. The assistant returned the code and a report of
 what was done, which checks were run and passed, and which questions
