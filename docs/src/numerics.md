@@ -2,9 +2,20 @@
 
 Code: `src/Fields`, `src/Interpolation`, `src/Advection`.
 
-## Equations of motion
+## Coordinates
 
-Positions: longitude λ, latitude φ [deg], depth z [m, positive downward].
+For all grid types, particle positions are stored and written as longitude
+λ, latitude φ [deg] and depth z [m, positive downward]. The motion is
+integrated in the coordinates of the grid type:
+
+| Grid type | Integrated coordinates | Section |
+|---|---|---|
+| `regular_lonlat` (the default; analytic test cases and model output on regular grids) | λ, φ, z | below |
+| `curvilinear` (NEMO, e.g. MED12) | grid indices ξ, η, and z | "Curvilinear grids" |
+| `croco` (s-coordinates) | grid indices ξ, η, and the fractional w-level index κ | "CROCO grids" |
+
+## Regular lon-lat grids (`grid_type = "regular_lonlat"`)
+
 Velocities: u eastward, v northward, w upward [m s-1].
 
     dλ/dt = (180/π) u / (R cos φ)
