@@ -1,0 +1,37 @@
+# Advection of the Tromelin particles in the 30 members of the CROCO SWIO
+# ensemble (INI ensemble, 2017-2019, daily means), 180 days per particle.
+[input]
+grid_file = "grid/croco_grid_swio2.nc"
+grid_type = "croco"
+u_files = "data/run_swio2_stoens30_{timetag}_ini/{member}swiose_avg.nc"
+v_files = "data/run_swio2_stoens30_{timetag}_ini/{member}swiose_avg.nc"
+w_files = "data/run_swio2_stoens30_{timetag}_ini/{member}swiose_avg.nc"
+time_tags = ["2017", "2018", "2019"]
+u_var = "u"
+v_var = "v"
+w_var = "omega"            # velocity through the s-surfaces
+zeta_var = "zeta"
+time_var = "time"
+load = "progressive"
+
+[ensemble]
+members = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15,
+           16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30]
+member_digits = 3
+
+[particles]
+labels = ["tromelin"]
+files = "work/particles_{label}.nc"
+
+[advection]
+interpolation = "cgrid_flux"
+timestepper = "rk4"
+timestep_s = 1800.0
+start_time_s = 172950.0           # on the release clock (first release)
+duration_s = 94435200.0           # up to the last record of the 2019 files
+tracking_duration_s = 15552000.0  # 180 days per particle
+
+[output]
+directory = "work/fullrun"
+output_interval_s = 86400.0
+overwrite = true

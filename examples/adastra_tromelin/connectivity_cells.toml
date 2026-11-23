@@ -1,0 +1,28 @@
+# Connectivity counts from Tromelin to the model cells (and to blocks of
+# 3 x 3 and 5 x 5 cells): first arrival by 5-day release bin and 5-day
+# delay bin, up to 180 days, with the occupancy at the same ages.
+[input]
+trajectory_files = "work/fullrun/traj_{label}_m{member}_p*of64.nc"
+grid_file = "grid/croco_grid_swio2.nc"
+grid_type = "croco"
+vertical_file = "data/run_swio2_stoens30_2018_ini/001swiose_avg.nc"
+
+[ensemble]
+members = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15,
+           16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30]
+member_digits = 3
+
+[particles]
+labels = ["tromelin"]
+
+[connectivity]
+cell_block = [1, 3, 5]      # model cells (about 9.3 km) and blocks of 3 x 3 and 5 x 5 cells
+detection = "segments"
+release_bin_s = 432000.0    # 5 days (keeps the counts by cell small enough for memory)
+delay_bin_s = 432000.0      # 5 days
+max_delay_s = 15552000.0    # 180 days (the tracking duration)
+occupancy = true            # also the positions at ages 5, 10, ..., 180 days
+
+[output]
+directory = "work/connectivity"
+overwrite = true

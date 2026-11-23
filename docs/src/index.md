@@ -12,7 +12,7 @@ Contents (to be extended with each implementation step):
 - [Running an advection](running.md): members, labels, parallel execution,
   background reading, Float32 storage.
 - [GPU execution](gpu.md): devices, installation of the GPU packages
-  (experimental, not yet run on a GPU).
+  (validated on NVIDIA V100; AMD not yet run).
 - [File formats](file_formats.md): NEMO-like grid and field files, model
   file reading, particle files, CF trajectory output.
 - [Connectivity](connectivity.md): `enoch connectivity`, first-arrival counts
@@ -23,4 +23,4 @@ Contents (to be extended with each implementation step):
 - [Decisions](../decisions/): recorded architectural and scientific decisions.
 
 Planned: ensemble and online connectivity diagnostics, transition matrices,
-Kv read from model files, MPI (one member over several nodes).
+MPI (one member over several nodes).

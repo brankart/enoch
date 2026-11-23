@@ -1,0 +1,23 @@
+# Continuous release near Tromelin Island (CROCO SWIO ensemble, Adastra).
+# Gaussian cloud (sigma = 0.05 deg, about 5 km) at 10 m depth, about 700
+# particles every 30 min from 2017-01-03 to 2020-01-01 (36 462 480 particles,
+# about 10^6 per 30 days). The same particles are used for all members.
+[seeding]
+method = "gaussian"
+label = "tromelin"
+output_file = "work/particles_{label}.nc"
+time_origin = "2017-01-01 00:00:00"
+grid_file = "grid/croco_grid_swio2.nc"
+grid_type = "croco"
+vertical_file = "data/run_swio2_stoens30_2018_ini/001swiose_avg.nc"
+rng_seed = 1
+
+[gaussian]
+release = "uniform"
+release_step_s = 1800.0
+release_times_s = [172950.0, 94608150.0]   # release window: 2017-01-03 to 2020-01-01
+particles_per_center = 36462480
+center_lon_deg = [54.525]
+center_lat_deg = [-15.892]
+sigma_deg = 0.05
+depth_m = 10.0

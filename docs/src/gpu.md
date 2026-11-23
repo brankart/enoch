@@ -1,9 +1,15 @@
-# GPU execution (experimental, not yet run on a GPU)
+# GPU execution
 
 `[compute] device = "cuda"` (NVIDIA, e.g. V100 on Jean-Zay) or `"amdgpu"`
-(AMD, e.g. MI250X on Adastra) advects the particles on a GPU. **Status:**
-the code path is implemented and tested on the CPU (see "Verification"),
-but it has not been run on a GPU yet.
+(AMD, e.g. MI250X on Adastra) advects the particles on a GPU.
+
+**Status:**
+- **NVIDIA (`cuda`): validated** on Jean Zay V100 GPUs. The first test
+  (`examples/jeanzay_po/`, job 138584) agreed with the CPU at every output,
+  and the full Po experiment then ran on 30 members, one V100 per member
+  (`examples/jeanzay_po_full/`).
+- **AMD (`amdgpu`):** implemented with the same kernels, but not yet run on
+  an AMD GPU.
 
 ## What runs where
 
@@ -34,8 +40,8 @@ arithmetic is the same. The results are still not bit-identical:
 - GPU compilers fuse multiplications and additions;
 - `log`, `sin`, `cos` come from the GPU's own math library.
 
-**Agreement criterion** (to check on the first GPU run, proposed in
-report-INSTRUCT8):
+**Agreement criterion** (proposed before the first GPU run; on V100, the
+agreement was closer than this, see "Verification"):
 - after one time step, positions agree within 10⁻⁶ of a grid cell;
 - afterwards, single trajectories diverge where the flow is chaotic, so
   longer runs are compared statistically (spread, losses, connectivity).
@@ -99,11 +105,23 @@ Checked on this Mac (no GPU):
   diffusion, releases, losses; forward and backward; Float32 storage;
   background reading) and on the CROCO SWIO example.
 
+Checked on Jean Zay (one NVIDIA V100, CUDA toolkit 12.6, Julia 1.12.5;
+`examples/jeanzay_po/`, job 138584):
+- NEMO MED12 Adriatic, 10⁶ particles, 30 days, `cgrid_flux`, RK4, Kv from
+  the model (well-mixed scheme), daily output.
+- **Agreement with the CPU** (9 threads): all positions identical within
+  1 m horizontally and 1 cm vertically at every daily output (31 outputs),
+  and the same final status for every particle (85 lost at the bottom).
+- **Speed:** time stepping 42.7 s on the GPU vs 404.2 s on the 9 CPU
+  threads (9.5 times faster); advection 54.6 s vs 415.7 s.
+- **Full Po experiment** (`examples/jeanzay_po_full/`): 4 686 333 particles
+  per member, 5-year tracking, 5.8 h per member on one V100, 30 members.
+
 Not checked:
-- The KernelAbstractions kernels themselves (`ka_cpu`, `cuda`, `amdgpu`)
-  were not run: the packages could not be installed during development.
-- The versions in `[compat]`: CUDA 5–6, AMDGPU 1–2, KernelAbstractions
-  0.9–0.10, Adapt 4.
+- `amdgpu` and `ka_cpu`: not run.
+- In `[compat]`, only the CUDA.jl version installed on Jean Zay was used;
+  the other versions (CUDA 5–6, AMDGPU 1–2, KernelAbstractions 0.9–0.10,
+  Adapt 4) are not tested.
 
 ## Limits
 

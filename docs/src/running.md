@@ -144,7 +144,7 @@ member 1, label sites: 6000 particles, 1 threads, 6.32 s (reading 2.95 s, steppi
   the number of tasks (each unit writes the same file as the corresponding
   `--member M --part K/P` run). The tasks may span several nodes; no MPI is
   used. Example: `examples/slurm/`.
-- **GPU** (`[compute] device = "cuda"` or `"amdgpu"`, experimental): see
+- **GPU** (`[compute] device = "cuda"`, validated on V100, or `"amdgpu"`, not yet run): see
   [gpu.md](gpu.md).
 
 ### Choosing the number of threads

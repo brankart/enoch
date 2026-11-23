@@ -7,40 +7,70 @@ random (ensemble spread) from deterministic (ensemble mean) effects.
 
 Core code in Julia; visualization tools in Python (`visualization/`).
 
-**Status:** early development. Available so far:
-- seeding by named methods (Gaussian clouds on the sphere, released at given
-  times or progressively, uniformly in time over windows; point lists, CSV);
-- advection of labelled particle sets for every ensemble member: linear
-  interpolation of C-grid velocities read from NEMO files (regular lon-lat
-  and curvilinear grids such as MED12, partial bottom cells) and CROCO files
-  (s-coordinates, free surface, ω), file sequences (one file per member
-  and period: `{member}` and `{timetag}` in file names), progressive loading,
-  Euler/RK2/RK4,
-  forward/backward, 2D/3D, boundary behaviour, threads, particle parts,
-  background reading of the records, optional Float32 storage;
-- parallel launch of all members on any number of nodes (`--distribute`,
-  Slurm, no MPI);
-- GPU execution through KernelAbstractions (CUDA, AMDGPU), optional and
-  experimental: implemented and tested on the CPU, not yet run on a GPU
-  ([docs/src/gpu.md](docs/src/gpu.md));
-- sub-grid diffusion (reproducible random walk, constant Kh, Kv) and
-  tracer tagging (tracers sampled at the particle positions);
-- trajectory output in the CF trajectory layout, `time(trajectory, obs)` with
-  obs counted from each particle's release, and a tracking duration (one file
-  per label and member);
-- connectivity counts (`enoch connectivity`): first arrival of the particles
-  in destination cells, by release bin and delay bin, and optionally
-  occupancy at given ages; destinations defined by conditions on depth,
-  tracers, areas (polygons), age and calendar, with per-period counts, maps
-  and a per-particle table of the first events
-  ([docs/src/connectivity.md](docs/src/connectivity.md));
-- the analytic axisymmetric vortex test case and its accuracy check;
-- Python figures: trajectory maps (members as small multiples, coloured by
-  release site or tracer) and animations (`visualization/`).
+**Status:** early development (version 0.1). The tools below were used for
+two full ensemble experiments (30 members each): CROCO SWIO on CPUs
+(`examples/adastra_tromelin`) and NEMO MED12 on GPUs
+(`examples/jeanzay_po_full`).
 
-Not yet available: ensemble and online connectivity diagnostics,
-transition matrices, MPI (one member over several
-nodes).
+## Available tools
+
+From the methods to the technical details:
+- **Seeding** by named methods:
+  - Gaussian clouds on the sphere;
+  - uniform seeding per unit volume of water in a disc between two depths;
+  - point lists and CSV files.
+
+  Particles are released at given times, or continuously over windows
+  (uniformly on the time-step clock).
+  See [docs/src/seeding.md](docs/src/seeding.md).
+- **Advection** of labelled particle sets in every ensemble member:
+  - NEMO grids: regular lon-lat and curvilinear (e.g. MED12), z-levels with partial bottom cells;
+  - CROCO grids: s-coordinates, free surface, velocity ω through the s-surfaces;
+  - flux-preserving interpolation on the C-grid (`cgrid_flux`), consistent with the model's continuity equation, or trilinear (`linear`);
+  - Euler, RK2 or RK4 time stepping, forward or backward, 2D or 3D;
+  - coast reflection, losses at the open boundaries and at the bottom, a tracking duration per particle.
+
+  See [docs/src/numerics.md](docs/src/numerics.md).
+- **Sub-grid processes:**
+  - reproducible random walk with constant Kh and Kv;
+  - or Kv read from the model (NEMO `voavt`), with a well-mixed treatment of convective layers.
+- **Tracers** (e.g. T, S, Kv) sampled at the particle positions along the trajectories.
+- **Connectivity counts** (`enoch connectivity`, [docs/src/connectivity.md](docs/src/connectivity.md)), by member, release bin and delay bin:
+  - first arrival in model cells or blocks of n × n cells, and occupancy at given ages;
+  - destinations defined by Boolean conditions on position, depth, tracers, areas (polygons), age and calendar, with per-period counts, maps of the first events and a per-particle table of the first events.
+- **Figures and simple ensemble statistics** (Python, `visualization/`):
+  - connectivity maps;
+  - time series by release time or delay, with every member and an ensemble statistic;
+  - arrival-time and arrival-depth distributions;
+  - trajectory maps and animations.
+- **Validation cases:**
+  - an analytic vortex (accuracy, convergence order);
+  - uniformity of a uniform seeding on CROCO and NEMO grids (`validation/`).
+- **Parameter files** (TOML):
+  - commented templates (`enoch params <step>`);
+  - every parameter is checked before any computation.
+- **Input and output:**
+  - model file sequences (one file per member and period: `{member}` and `{timetag}` in file names);
+  - progressive loading, background reading of the records, optional Float32 storage;
+  - trajectories in the CF trajectory layout, `time(trajectory, obs)` with obs counted from each particle's release.
+- **Parallel execution:**
+  - threads, and particles of a member split into parts;
+  - all (member, part) units of an ensemble in one launch on any number of nodes (`--distribute`, Slurm, no MPI);
+  - bit-reproducible whatever the number of threads or parts (counter-based random numbers).
+- **GPU execution** through KernelAbstractions ([docs/src/gpu.md](docs/src/gpu.md)):
+  - NVIDIA (CUDA): validated on Jean Zay V100s; results agree with the CPU within 1 m, and the time stepping is 9.5 times faster than on the 9 CPU cores of the GPU;
+  - AMD (AMDGPU): implemented, not yet run on an AMD GPU.
+
+## Yet to be included
+
+- Ensemble statistical diagnostics of connectivity (e.g. based on information theory).
+- Connectivity computed during the advection (online), without storing the trajectories.
+- Transition matrices between sets of sources and destinations.
+- Seeding during the advection, in a polygon, or along the coast.
+- Exact polygon test for areas (now: the model cells whose centre is inside).
+- Sampling error (binomial confidence intervals) drawn in the figures.
+- Run on AMD GPUs.
+- MPI (one member over several nodes).
 
 ## Installation
 
@@ -127,13 +157,13 @@ srun julia -t 4 bin/enoch.jl advect advect.toml --distribute   # members shared 
 julia -t auto bin/enoch.jl connectivity connectivity.toml       # counts per member and label
 ```
 
-See `examples/vortex_ensemble/` (analytic fields), `examples/nemo_med12/`
-(NEMO MED12 ensemble), `examples/croco_swio/` (CROCO SWIO ensemble) and
-`examples/slurm/` (all members in one Slurm launch) for
-complete runs, and
-`validation/axisymmetric_vortex/` for accuracy checks.
+Complete runs, from laptop examples to full ensemble experiments on
+clusters, are described in [examples/README.md](examples/README.md); validation
+cases in [validation/README.md](validation/README.md).
 
 ## Tests
+
+See [test/README.md](test/README.md).
 
 ```sh
 julia --project=. -e 'using Pkg; Pkg.test()'
@@ -144,10 +174,10 @@ cd visualization && .venv/bin/python -m unittest discover -s tests
 
 | Path | Content |
 |---|---|
-| `bin/enoch.jl` | command line entry point |
+| `bin/enoch.jl` | command line entry point ([bin/README.md](bin/README.md)) |
 | `src/Parameters` | parameter schemas, TOML reading and validation |
 | `src/Geometry` | spherical geometry |
-| `src/Grids` | grid definitions (regular lon-lat C-grid) |
+| `src/Grids` | grid definitions (regular lon-lat, curvilinear and CROCO C-grids) |
 | `src/Particles` | particle set (structure of arrays, status codes) |
 | `src/Fields` | field records, time windows, velocity providers |
 | `src/Interpolation` | index search and interpolation schemes |
@@ -157,11 +187,14 @@ cd visualization && .venv/bin/python -m unittest discover -s tests
 | `src/Connectivity` | connectivity: destination cells, segment traversal, counts |
 | `src/Run` | `enoch advect` and `enoch connectivity` workflows (members, labels, parts) |
 | `src/TestCases` | analytic test cases |
+| `src/Diagnostics` | uniformity diagnostic (validation) |
+| `src/Architectures` | CPU and GPU devices |
+| `ext/` | GPU extensions (CUDA, AMDGPU, KernelAbstractions), loaded when these packages are installed |
 | `src/CLI` | command line commands |
 | `test/` | unit and integration tests |
 | `validation/` | validation cases and configurations |
 | `examples/` | complete example runs |
-| `docs/` | documentation (`docs/src`) and decision records (`docs/decisions`) |
+| `docs/` | documentation (`docs/src`, index in [docs/README.md](docs/README.md)) and decision records (`docs/decisions`) |
 | `visualization/` | Python visualization tools (`enoch_viz`, see its README) |
 
 ## Licence
