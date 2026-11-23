@@ -15,6 +15,6 @@ decisions are in `decisions/`.
 **Methods and checks**
 - [Numerical methods](src/numerics.md): equations of motion, interpolation (`linear`, `cgrid_flux`), time stepping, boundaries, diffusion (including Kv from the model), measured accuracy.
 - [Test cases](src/test_cases.md): the analytic axisymmetric vortex.
-- [Decisions](decisions/): 14 short records of architectural and scientific choices, numbered in the order they were made.
+- [Decisions](decisions/): 15 short records of architectural and scientific choices, numbered in the order they were made.
 
 See also the READMEs of `examples/`, `validation/` and `test/`.
