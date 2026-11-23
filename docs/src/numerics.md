@@ -4,7 +4,7 @@ Code: `src/Fields`, `src/Interpolation`, `src/Advection`.
 
 ## Coordinates
 
-For all grid types, particle positions are stored and written as longitude
+For all grid types, particle positions are written to the files as longitude
 λ, latitude φ [deg] and depth z [m, positive downward]. The motion is
 integrated in the coordinates of the grid type:
 
