@@ -4,8 +4,8 @@
 
 ```sh
 julia bin/enoch.jl help              # list of commands
-julia bin/enoch.jl params seed       # commented parameter template (advect, connectivity, seed, vortex, vortex_check)
-julia bin/enoch.jl seed seed.toml    # then: advect, connectivity
+julia bin/enoch.jl params seed       # commented parameter template (advect, connectivity, entropy, seed, vortex, vortex_check)
+julia bin/enoch.jl seed seed.toml    # then: advect, connectivity, entropy
 ```
 
 It uses the environment of this repository, unless `ENOCH_PROJECT` names

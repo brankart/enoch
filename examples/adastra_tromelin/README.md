@@ -20,6 +20,11 @@ GPU).
   - first entry into boxes around the Glorieuses Islands, Juan de Nova and Reunion;
   - with the per-particle table, for the arrival time and depth figures (`enoch_viz.arrival`).
 
+- **Entropy diagnostics** (`entropy.toml`):
+  - entropy and relative entropy of the occupancy distributions (blocks of 5 × 5 cells, 30-day release windows);
+  - the split of the information into a forced and a chaotic part (`enoch entropy`, after the cells connectivity);
+  - about 1.5 min on 8 threads.
+
 ## Run directory
 
     grid/croco_grid_swio2.nc
@@ -35,6 +40,7 @@ sbatch $HOME/github/enoch/examples/adastra_tromelin/run_seed.sbatch          # p
 sbatch $HOME/github/enoch/examples/adastra_tromelin/run_advect.sbatch        # 30 members x 64 parts
 sbatch $HOME/github/enoch/examples/adastra_tromelin/run_connectivity.sbatch  # counts by cell
 CONFIG=connectivity_areas.toml sbatch $HOME/github/enoch/examples/adastra_tromelin/run_connectivity.sbatch
+julia -t 8 $HOME/github/enoch/bin/enoch.jl entropy entropy.toml               # small: a login node or a short job
 ```
 
 Set the project account in the `#SBATCH --account` lines. For the

@@ -23,6 +23,7 @@ units and admissible values.
 | `seed.toml` | `enoch seed seed.toml` | `seed` | model grid (and, for CROCO, a model output file) | one particle file per label |
 | `advect.toml` | `enoch advect advect.toml [--member M] [--part K/N \| --distribute --parts N]` | `advect` | model grid, velocity (and tracer) files, particle files | trajectory files, one per (label, member[, part]) |
 | `connectivity.toml` | `enoch connectivity connectivity.toml [--member M] [--label L] [--distribute]` | `connectivity` | trajectory files, model grid | connectivity counts, one file per (label, member) |
+| `entropy.toml` | `enoch entropy entropy.toml [--label L]` | `entropy` | connectivity files of all members (occupancy) | entropy diagnostics, one file per label |
 | `vortex.toml` | `enoch vortex vortex.toml` | `vortex` | — | analytic test case (grid, velocity, tracer files) |
 | `vortex_check.toml` | `enoch vortex-check vortex_check.toml` | `vortex_check` | — | accuracy report on the analytic vortex |
 
@@ -540,6 +541,107 @@ Example: depth600 = "depth &gt; 600"; deep_winter = { condition = "depth &gt; 60
 Areas for 'in &lt;area&gt;': name = "polygon file" (one 'lon lat' per line) or name = [[lon, lat], ...]; an area is the set of ocean cells whose T point is inside the polygon.  
 
 <!-- END GENERATED: connectivity -->
+
+## Entropy file (`enoch entropy`)
+
+Entropy and relative entropy of the occupancy distributions of all members,
+by release window and age, and the split of the information into a forced
+and a chaotic part. See [entropy.md](entropy.md).
+
+**Structure:**
+
+| Section | Content |
+|---|---|
+| `[input]` | connectivity file pattern, count variable (`occupancy_b<n>`) |
+| `[ensemble]` | member numbers, zero-padding (as in `connectivity.toml`) |
+| `[particles]` | labels |
+| `[entropy]` | release windows, climatology period, ages, lost particles, units, estimator, null level |
+| `[output]` | output file |
+
+**Example:**
+
+```toml
+[input]
+connectivity_files = "work/connectivity/conn_{label}_m{member}.nc"
+variable = "occupancy_b5"
+
+[ensemble]
+members = [1, 2, 3]
+member_digits = 3
+
+[particles]
+labels = ["tromelin"]
+
+[entropy]
+window_s = 2592000.0          # 30-day release windows
+window_step_s = 2592000.0     # adjacent windows
+climatology = ["2017-07-01", "2019-07-01"]
+null_draws = 20
+
+[output]
+file = "work/entropy/entropy_{label}_b5.nc"
+overwrite = true
+```
+
+**Constraints:**
+- **Input:** one connectivity file per member, computed with
+  `occupancy = true` for the block size of `variable`. All members must
+  have the same release bins, delays, ocean destinations and released
+  particles (checked).
+- **Windows:** `window_s` and `window_step_s` must be multiples of the
+  release bin of the files.
+- **Climatology:** the windows entirely inside the period; empty: all
+  windows.
+- **Ages:** `delays_s` must be ends of delay bins of the files.
+- **Memory:** the counts of all members at one delay are held in memory:
+  ocean destinations × release bins × members × 4 bytes (SWIO, 5 × 5
+  blocks, 30 members: 0.16 GB; model cells: about 4 GB).
+
+<!-- BEGIN GENERATED: entropy -->
+
+**`[input]`**
+
+| Parameter | Type | Default | Units | Allowed values or bounds | Description |
+|---|---|---|---|---|---|
+| `connectivity_files` | string | **required** |  |  | connectivity file pattern, {label} and {member} replaced (e.g. "connectivity/conn_{label}_m{member}.nc") |
+| `variable` | string | `"occupancy_b1"` |  |  | count variable occupancy_b&lt;n&gt;(x, y, release, delay) of the files (block size n of the destinations) |
+
+**`[ensemble]`**
+
+| Parameter | Type | Default | Units | Allowed values or bounds | Description |
+|---|---|---|---|---|---|
+| `members` | list of integers | `[1]` |  | 0 to 1.0e9 | ensemble member numbers |
+| `member_digits` | integer | `0` |  | 0 to 9 | zero-padding of {member} in file names (0 = none) |
+
+**`[particles]`**
+
+| Parameter | Type | Default | Units | Allowed values or bounds | Description |
+|---|---|---|---|---|---|
+| `labels` | list of strings | `["release"]` |  |  | labels of the particle sets |
+
+**`[entropy]`**
+
+| Parameter | Type | Default | Units | Allowed values or bounds | Description |
+|---|---|---|---|---|---|
+| `window_s` | real | `2.592e6` | s | 1.0e-6 to 1.0e12 | width of the release windows of the synoptic and member distributions (multiple of the release bin of the files) |
+| `window_step_s` | real | `2.592e6` | s | 1.0e-6 to 1.0e12 | step between the starts of consecutive windows (multiple of the release bin; = window_s for adjacent windows) |
+| `climatology` | list of strings | `[]` |  |  | release period ["YYYY-MM-DD", "YYYY-MM-DD"] of the climatological distribution and of the averages: the windows entirely inside it (empty: all windows) |
+| `delays_s` | list of reals | `[]` | s | 0 to 1.0e12 | ages of the particles (ends of delay bins of the files); empty: all |
+| `lost` | string | `"state"` |  | `"state"`, `"exclude"` | state: the particles lost before the age form one more state of the distribution; exclude: distribution of the particles still in the domain |
+| `units` | string | `"nat"` |  | `"nat"`, `"bit"` | units of entropy and relative entropy (natural or base-2 logarithm) |
+| `bias_correction` | string | `"none"` |  | `"none"`, `"miller_madow"` | entropy estimator: plug-in, or with the Miller–Madow correction (K − 1)/(2N) (relative entropies are always plug-in) |
+| `null_draws` | integer | `20` |  | 0 to 1000000 | multinomial samples for the null level of the chaotic information (members drawn from the synoptic distribution); 0: none |
+| `rng_seed` | integer | `1` |  | ≥ 0 | random seed of the null samples (results independent of the threads) |
+| `max_memory_gb` | real | `16.0` | GB | 1.0e-6 to 1000000 | maximum memory for the counts of all members at one delay |
+
+**`[output]`**
+
+| Parameter | Type | Default | Units | Allowed values or bounds | Description |
+|---|---|---|---|---|---|
+| `file` | string | `"entropy/entropy_{label}.nc"` |  |  | output file ({label} replaced) |
+| `overwrite` | boolean | `false` |  |  | overwrite an existing output file |
+
+<!-- END GENERATED: entropy -->
 
 ## Analytic vortex files (`enoch vortex`, `enoch vortex-check`)
 

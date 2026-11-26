@@ -21,4 +21,5 @@ using Enoch
     include("test_devices.jl")
     include("test_connectivity.jl")
     include("test_conditions.jl")
+    include("test_entropy.jl")
 end

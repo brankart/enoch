@@ -17,10 +17,13 @@ Contents (to be extended with each implementation step):
   file reading, particle files, CF trajectory output.
 - [Connectivity](connectivity.md): `enoch connectivity`, first-arrival counts
   by release bin and delay bin in destination cells.
+- [Entropy diagnostics](entropy.md): `enoch entropy`, information on the
+  position of the particles given by the forcing and by the member
+  (entropy, relative entropy, null level).
 - [Numerical methods](numerics.md): equations of motion, interpolation,
   time stepping, boundary behaviour, measured accuracy.
 - [Test cases](test_cases.md): analytic axisymmetric vortex (equations).
 - [Decisions](../decisions/): recorded architectural and scientific decisions.
 
-Planned: ensemble and online connectivity diagnostics, transition matrices,
+Planned: other ensemble diagnostics, online connectivity, transition matrices,
 MPI (one member over several nodes).

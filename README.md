@@ -37,10 +37,14 @@ two full ensemble experiments (30 members each): CROCO SWIO on CPUs
 - **Connectivity counts** (`enoch connectivity`, [docs/src/connectivity.md](docs/src/connectivity.md)), by member, release bin and delay bin:
   - first arrival in model cells or blocks of n × n cells, and occupancy at given ages;
   - destinations defined by Boolean conditions on position, depth, tracers, areas (polygons), age and calendar, with per-period counts, maps of the first events and a per-particle table of the first events.
+- **Entropy diagnostics** (`enoch entropy`, [docs/src/entropy.md](docs/src/entropy.md)):
+  - entropy and relative entropy of the occupancy distributions, for one member, all members (synoptic) and all release windows (climatology), as a function of the age of the particles;
+  - information on the position given by the release window (forced) and by the member (chaotic), with a null level for sampling noise.
 - **Figures and simple ensemble statistics** (Python, `visualization/`):
   - connectivity maps;
   - time series by release time or delay, with every member and an ensemble statistic;
   - arrival-time and arrival-depth distributions;
+  - entropy curves and relative entropies (`enoch_viz.entropy`);
   - trajectory maps and animations.
 - **Validation cases:**
   - an analytic vortex (accuracy, convergence order);
@@ -63,7 +67,7 @@ two full ensemble experiments (30 members each): CROCO SWIO on CPUs
 
 ## Yet to be included
 
-- Ensemble statistical diagnostics of connectivity (e.g. based on information theory).
+- Other ensemble diagnostics: entropy of arrival times and depths, of single destinations, information from observations.
 - Connectivity computed during the advection (online), without storing the trajectories.
 - Transition matrices between sets of sources and destinations.
 - Seeding during the advection, in a polygon, or along the coast.
@@ -155,6 +159,7 @@ julia -t auto bin/enoch.jl advect advect.toml        # all labels, all members
 julia -t auto bin/enoch.jl advect advect.toml --member 3 --part 1/4
 srun julia -t 4 bin/enoch.jl advect advect.toml --distribute   # members shared among Slurm tasks
 julia -t auto bin/enoch.jl connectivity connectivity.toml       # counts per member and label
+julia -t auto bin/enoch.jl entropy entropy.toml                 # entropy diagnostics of the ensemble
 ```
 
 Complete runs, from laptop examples to full ensemble experiments on

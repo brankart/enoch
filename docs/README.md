@@ -10,11 +10,12 @@ decisions are in `decisions/`.
 - [Running an advection](src/running.md): members, labels, parts, parallel launches, background reading, Float32 storage.
 - [GPU execution](src/gpu.md): devices, installation of the GPU packages. Validated on NVIDIA V100; AMD not yet run.
 - [Connectivity](src/connectivity.md): `enoch connectivity`; first arrivals and occupancy by release bin and delay bin; destinations defined by conditions.
+- [Entropy diagnostics](src/entropy.md): `enoch entropy`; entropy and relative entropy of the occupancy distributions of an ensemble; information given by the forcing and by the member.
 - [File formats](src/file_formats.md): model grid and field files, particle files, CF trajectory files (the connectivity files are described in the Connectivity page).
 
 **Methods and checks**
 - [Numerical methods](src/numerics.md): equations of motion, interpolation (`linear`, `cgrid_flux`), time stepping, boundaries, diffusion (including Kv from the model), measured accuracy.
 - [Test cases](src/test_cases.md): the analytic axisymmetric vortex.
-- [Decisions](decisions/): 15 short records of architectural and scientific choices, numbered in the order they were made.
+- [Decisions](decisions/): 16 short records of architectural and scientific choices, numbered in the order they were made.
 
 See also the READMEs of `examples/`, `validation/` and `test/`.

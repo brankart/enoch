@@ -13,7 +13,7 @@ files are not in the repository: each example says where to link them.
 | `jeanzay_po/` | NEMO MED12, Jean Zay (1 V100 + CPU) | First GPU test: 10⁶ particles for 30 days, the same run on the GPU and on the CPU, compared. |
 | `jeanzay_po_pilot/` | NEMO MED12, Jean Zay (V100) | Pilots of the Po study: one member with 10⁶ particles, and 8 members with 10⁵, to design the full experiment. |
 | `jeanzay_po_full/` | NEMO MED12, Jean Zay (V100) | Full Po experiment: continuous releases over 1979–2017, 5-year tracking, model Kv, one GPU per member; connectivity by conditions (depth layers, deep mixing, Strait of Otranto) and yearly cell maps. |
-| `adastra_tromelin/` | CROCO SWIO, Adastra (CPU) | Full Tromelin experiment: continuous releases over 2017–2019, 180-day tracking, 30 members × 64 parts in one launch; connectivity by cells and by areas (arrival time and depth). |
+| `adastra_tromelin/` | CROCO SWIO, Adastra (CPU) | Full Tromelin experiment: continuous releases over 2017–2019, 180-day tracking, 30 members × 64 parts in one launch; connectivity by cells and by areas (arrival time and depth); entropy diagnostics. |
 
 The laptop examples run in minutes. The cluster examples are full
 ensemble experiments. Their resources are measured in their READMEs.

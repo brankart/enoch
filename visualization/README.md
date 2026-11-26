@@ -381,6 +381,23 @@ R = Σ_b w_b released(b)):
 - Forward runs only for the table panels.
 - Po, 30 members, `otranto`, 2 windows with the three panels: 18 s.
 
+## Entropy diagnostics (`enoch_viz.entropy`)
+
+```sh
+python -m enoch_viz.entropy work/entropy/entropy_tromelin_b5.nc --delay 30 120 -o entropy_{plot}.png
+```
+
+Reads the output file of `enoch entropy` (definitions: `docs/src/entropy.md`).
+
+- **`age`:** against the age of the particles:
+  - (a) the entropy of the climatological, synoptic and member distributions. The means are weighted by the particle numbers over the windows of the climatology, with a band between two percentiles (`--band`, default 10 and 90) over the windows, and over the members and windows;
+  - (b) the information given by the release window (forced), by the member (chaotic), their sum, and the null level of the chaotic part.
+- **`release`:** at each age of `--delay`, against the centre of the release windows:
+  - D(member ‖ synoptic) for every member (thin lines) and their weighted mean, the chaotic information of the window (thick), with its null level (dashed);
+  - D(synoptic ‖ climatology), the forced part. Infinite values are left out (gaps).
+
+  The climatology period is shaded.
+
 ## Tests
 
 ```sh

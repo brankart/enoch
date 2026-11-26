@@ -25,6 +25,10 @@ commands:
                           connectivity counts from the trajectory files, one
                           file per (member, label); with --distribute the
                           (member, label) units are shared among the tasks
+  entropy <config.toml> [--label L]
+                          entropy and relative entropy of the occupancy
+                          distributions of all members (from the
+                          connectivity files), one file per label
   help                    print this message
 
 parameter schemas: $(join(available_schemas(), ", "))
@@ -126,6 +130,20 @@ function command_connectivity(args)
     return 0
 end
 
+function command_entropy(args)
+    isempty(args) && (print(stderr, USAGE); return 2)
+    config, options = args[1], args[2:end]
+    labels = nothing
+    while !isempty(options)
+        flag = popfirst!(options)
+        isempty(options) && throw(ArgumentError("missing value after $flag"))
+        value = popfirst!(options)
+        flag == "--label" ? (labels = [value]) : throw(ArgumentError("unknown option $flag"))
+    end
+    run_entropy(read_parameters(config, "entropy"); labels)
+    return 0
+end
+
 command_help(args) = (print(USAGE); 0)
 
 const COMMANDS = Dict("params" => command_params,
@@ -134,6 +152,7 @@ const COMMANDS = Dict("params" => command_params,
                       "seed" => command_seed,
                       "advect" => command_advect,
                       "connectivity" => command_connectivity,
+                      "entropy" => command_entropy,
                       "help" => command_help)
 
 """

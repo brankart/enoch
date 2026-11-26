@@ -1,7 +1,7 @@
 # Tests
 
 Unit and integration tests of the Julia package, run by `runtests.jl`
-(about 950 `@test` statements):
+(about 1000 `@test` statements):
 
 ```sh
 julia --project=. -e 'using Pkg; Pkg.test()'
@@ -59,6 +59,11 @@ model data is needed.
   - parser, linear comparisons along segments, calendar;
   - resets by year and month;
   - counts from trajectory files.
+
+- **`test_entropy.jl`:** entropy diagnostics:
+  - entropy, relative entropy, Miller–Madow correction;
+  - exact binomial and multinomial samplers (moments, chi-square), null level;
+  - `enoch entropy` on synthetic connectivity files: the exact identities of the decomposition, identical and disjoint members, units, lost particles, climatology, incomplete windows.
 
 The Python visualization tools have their own tests in
 `visualization/tests` (`python -m unittest discover -s tests` from

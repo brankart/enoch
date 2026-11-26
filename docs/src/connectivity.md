@@ -14,7 +14,9 @@
     age, calendar and areas (`[destinations]`, `[areas]`; see
     [Destinations defined by a condition](#destinations-defined-by-a-condition)).
     With `destination = "none"`, only these are counted.
-- **Diagnostics planned for later:** ensemble diagnostics, transition
+- **Ensemble diagnostics:** `enoch entropy` reads the occupancy counts of
+  all members ([entropy.md](entropy.md)).
+- **Diagnostics planned for later:** other ensemble diagnostics, transition
   matrices between selected sources and destinations, online computation.
 
 ## Definitions

@@ -1,0 +1,29 @@
+# Entropy diagnostics of the Tromelin experiment (after the connectivity
+# by cells, connectivity_cells.toml): distributions of the particles over
+# blocks of 5 x 5 model cells at each age, for each member, all members
+# (synoptic) and all release windows (climatology), 30-day release windows.
+# Figures: python -m enoch_viz.entropy (visualization/).
+[input]
+connectivity_files = "work/connectivity/conn_{label}_m{member}.nc"
+variable = "occupancy_b5"
+
+[ensemble]
+members = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15,
+           16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30]
+member_digits = 3
+
+[particles]
+labels = ["tromelin"]
+
+[entropy]
+window_s = 2592000.0                         # 30-day release windows
+window_step_s = 2592000.0                    # adjacent windows
+climatology = ["2017-07-01", "2019-07-01"]   # after the growth of the ensemble spread
+lost = "state"
+units = "nat"
+bias_correction = "none"
+null_draws = 20
+
+[output]
+file = "work/entropy/entropy_{label}_b5.nc"
+overwrite = true
