@@ -1,7 +1,8 @@
 """Figures of the entropy diagnostics written by ``enoch entropy``.
 
-    python -m enoch_viz.entropy entropy_tromelin.nc [--plot age release]
-        [--delay DAYS ...] [--band 10 90] [-o entropy_{plot}.png]
+    python -m enoch_viz.entropy entropy_tromelin.nc [--plot age release all]
+        [--delay DAYS ...] [--band 10 90] [--origin] [--no-relative]
+        [-o entropy_{plot}.png]
 
 - ``age``: against the age of the particles (delay),
   (a) the entropies of the climatological distribution, of the synoptic
@@ -11,12 +12,19 @@
   members and windows); (b) the information given by the release window
   (forcing), I_forced = H_clim − ⟨H_syn⟩, by the member (chaotic part),
   I_chaotic = ⟨H_syn⟩ − ⟨H_mem⟩, their sum, and the null level of I_chaotic
-  (members drawn from the synoptic distribution).
+  (members drawn from the synoptic distribution); on a right axis, the
+  relative information gains I_forced / H_clim and I_chaotic / <H_syn> in %
+  (``--no-relative`` to omit them). ``--origin`` starts the curves at age 0
+  with 0 (the seeding distribution taken as a Dirac, i.e. all particles in
+  one state).
 - ``release``: at the age ``--delay`` (one figure each), against the centre
   of the release windows: D(member ‖ synoptic) for every member (thin lines),
   its weighted mean over the members (= I_chaotic of the window, thick), its
   null level (dashed) and D(synoptic ‖ climatology) (forced part, thick).
-  Windows outside the climatology period are drawn too; the period is shaded.
+  Windows outside the climatology period are drawn too (the period is
+  shaded), except D(synoptic ‖ climatology), which can be infinite there.
+- ``all``: the age figure (a, b) and the release figures (c, d, ...) of the
+  ages ``--delay``, in one file.
 
 Definitions: docs/src/entropy.md.
 """
@@ -71,8 +79,14 @@ def _band(values, q):
     return (np.percentile(v, q[0]), np.percentile(v, q[1])) if v.size else (np.nan, np.nan)
 
 
-def age_curves(e, band=(10, 90)):
-    """Curves of the ``age`` figure: dict of arrays over the delays."""
+def age_curves(e, band=(10, 90), origin=False):
+    """Curves of the ``age`` figure: dict of arrays over the ages ``x`` [days].
+
+    ``origin``: add the age 0 with all entropies and information terms at 0,
+    i.e. the seeding distribution taken as a Dirac (all particles in one state).
+    The relative information gains, in %, are I_forced / H_clim and
+    I_chaotic / <H_syn> (NaN where the entropy is 0).
+    """
     clim = e["in_climatology"].astype(bool)
     nd = len(e["delay_days"])
     out = {k: np.full(nd, np.nan) for k in ("H_syn", "H_syn_lo", "H_syn_hi", "H_mem", "H_mem_lo", "H_mem_hi")}
@@ -81,43 +95,69 @@ def age_curves(e, band=(10, 90)):
         out["H_syn_lo"][d], out["H_syn_hi"][d] = _band(e["H_syn"][clim, d], band)
         out["H_mem"][d] = _weighted(e["H_mem"][:, clim, d], e["N_mem"][:, clim, d])
         out["H_mem_lo"][d], out["H_mem_hi"][d] = _band(e["H_mem"][:, clim, d], band)
-    out["H_clim"] = e["H_clim"]
-    out["I_forced"], out["I_chaotic"] = e["I_forced"], e["I_chaotic"]
-    out["I_total"] = e["I_forced"] + e["I_chaotic"]
-    out["I_null"] = e["I_chaotic_null"]
+    out["H_clim"] = np.asarray(e["H_clim"], float)
+    out["I_forced"], out["I_chaotic"] = np.asarray(e["I_forced"], float), np.asarray(e["I_chaotic"], float)
+    out["I_total"] = out["I_forced"] + out["I_chaotic"]
+    out["I_null"] = np.asarray(e["I_chaotic_null"], float)
+    out["x"] = np.asarray(e["delay_days"], float)
+    if origin:
+        out = {k: np.concatenate(([0.0], v)) for k, v in out.items()}
+    with np.errstate(divide="ignore", invalid="ignore"):
+        out["R_forced"] = np.where(out["H_clim"] > 0, 100 * out["I_forced"] / out["H_clim"], np.nan)
+        out["R_chaotic"] = np.where(out["H_syn"] > 0, 100 * out["I_chaotic"] / out["H_syn"], np.nan)
     return out
 
 
-def age_figure(e, band=(10, 90)):
-    c = age_curves(e, band)
+def draw_age(axes, e, band=(10, 90), origin=False, relative=True, labels=("a", "b")):
+    """Draw the two panels of the age figure on ``axes`` (two axes)."""
+    c = age_curves(e, band, origin)
     units = e["attrs"].get("entropy.units", "nat")
-    x = e["delay_days"]
+    x = c["x"]
+    blue, orange = style.CATEGORICAL[0], style.CATEGORICAL[1]
+    ax = axes[0]
+    ax.plot(x, c["H_clim"], color=style.INK_PRIMARY, lw=2, label="climatology")
+    ax.fill_between(x, c["H_syn_lo"], c["H_syn_hi"], color=orange, alpha=0.2, lw=0)
+    ax.plot(x, c["H_syn"], color=orange, lw=2, label="synoptic (all members)")
+    ax.fill_between(x, c["H_mem_lo"], c["H_mem_hi"], color=blue, alpha=0.2, lw=0)
+    ax.plot(x, c["H_mem"], color=blue, lw=2, label="one member")
+    ax.set_xlabel("age of the particles [days]")
+    ax.set_ylabel(f"entropy [{units}]")
+    ax.set_title(f"({labels[0]}) Entropy of the distribution of the particles", loc="left")
+    ax.set_xlim(left=0)
+    ax.legend(loc="lower right")
+    style.apply(ax)
+    ax = axes[1]
+    lines = [ax.plot(x, c["I_total"], color=style.INK_PRIMARY, lw=1.5, label="total")[0],
+             ax.plot(x, c["I_forced"], color=orange, lw=2, label="forced (release window)")[0],
+             ax.plot(x, c["I_chaotic"], color=blue, lw=2, label="chaotic (member)")[0]]
+    if np.isfinite(c["I_null"]).any():
+        lines.append(ax.plot(x, c["I_null"], color=style.INK_MUTED, lw=1, ls="--",
+                             label="null level of chaotic")[0])
+    ax.set_xlabel("age of the particles [days]")
+    ax.set_ylabel(f"information [{units}]")
+    ax.set_title(f"({labels[1]}) Information on the position", loc="left")
+    ax.set_xlim(left=0)
+    ax.set_ylim(bottom=0)
+    style.apply(ax)
+    if relative:
+        ar = ax.twinx()
+        lines.append(ar.plot(x, c["R_forced"], color=orange, lw=1.2, ls=":",
+                             label="forced / H(climatology) [%]")[0])
+        lines.append(ar.plot(x, c["R_chaotic"], color=blue, lw=1.2, ls=":",
+                             label="chaotic / H(synoptic) [%]")[0])
+        ar.set_ylabel("relative information gain [%]")
+        ar.set_ylim(bottom=0)
+        ar.yaxis.label.set_color(style.INK_SECONDARY)
+        ar.tick_params(colors=style.INK_MUTED, labelcolor=style.INK_SECONDARY, labelsize=8)
+        for side in ("top", "left", "bottom"):
+            ar.spines[side].set_visible(False)
+    ax.legend(handles=lines, loc="upper right")
+
+
+def age_figure(e, band=(10, 90), origin=False, relative=True):
     with plt.rc_context(style.rc()):
         fig, axes = plt.subplots(1, 2, figsize=(10, 4), constrained_layout=True)
-        ax = axes[0]
-        blue, orange = style.CATEGORICAL[0], style.CATEGORICAL[1]
-        ax.plot(x, c["H_clim"], color=style.INK_PRIMARY, lw=2, label="climatology")
-        ax.fill_between(x, c["H_syn_lo"], c["H_syn_hi"], color=orange, alpha=0.2, lw=0)
-        ax.plot(x, c["H_syn"], color=orange, lw=2, label="synoptic (all members)")
-        ax.fill_between(x, c["H_mem_lo"], c["H_mem_hi"], color=blue, alpha=0.2, lw=0)
-        ax.plot(x, c["H_mem"], color=blue, lw=2, label="one member")
-        ax.set_xlabel("age of the particles [days]")
-        ax.set_ylabel(f"entropy [{units}]")
-        ax.set_title("(a) Entropy of the distribution of the particles", loc="left")
-        ax.legend(loc="lower right")
-        style.apply(ax)
-        ax = axes[1]
-        ax.plot(x, c["I_total"], color=style.INK_PRIMARY, lw=1.5, label="total")
-        ax.plot(x, c["I_forced"], color=orange, lw=2, label="forced (release window)")
-        ax.plot(x, c["I_chaotic"], color=blue, lw=2, label="chaotic (member)")
-        if np.isfinite(c["I_null"]).any():
-            ax.plot(x, c["I_null"], color=style.INK_MUTED, lw=1, ls="--", label="null level of chaotic")
-        ax.set_xlabel("age of the particles [days]")
-        ax.set_ylabel(f"information [{units}]")
-        ax.set_title("(b) Information on the position", loc="left")
-        ax.set_ylim(bottom=0)
-        ax.legend(loc="upper right")
-        style.apply(ax)
+        draw_age(axes, e, band, origin, relative)
     return fig
 
 
@@ -129,66 +169,97 @@ def delay_index(e, days):
     return int(k[0])
 
 
-def release_figure(e, days):
+def draw_release(ax, e, days, label=None):
+    """Draw the release figure at the age ``days`` on ``ax``.
+
+    D(synoptic ‖ climatology) is drawn only for the windows of the
+    climatology period: outside it, the synoptic distribution can have
+    particles where the climatology has none (infinite relative entropy).
+    """
     d = delay_index(e, days)
     units = e["attrs"].get("entropy.units", "nat")
     t = e["window_centre"]
     clim = e["in_climatology"].astype(bool)
+    if clim.any():
+        ax.axvspan(e["window_start_date"][clim][0], e["window_end_date"][clim][-1],
+                   color=style.GRIDLINE, alpha=0.5, lw=0, label="climatology period")
+    dms = e["D_mem_syn"][:, :, d]
+    for m in range(dms.shape[0]):
+        ax.plot(t, dms[m], color=style.CATEGORICAL[0], lw=0.5, alpha=0.4)
+    ax.plot(t, e["I_chaotic_window"][:, d], color=style.CATEGORICAL[0], lw=2,
+            label="D(member ‖ synoptic): members and mean (chaotic)")
+    if np.isfinite(e["I_chaotic_null_window"][:, d]).any():
+        ax.plot(t, e["I_chaotic_null_window"][:, d], color=style.INK_MUTED, lw=1, ls="--",
+                label="null level of the mean")
+    dsc = np.where(clim & np.isfinite(e["D_syn_clim"][:, d]), e["D_syn_clim"][:, d], np.nan)
+    ax.plot(t, dsc, color=style.CATEGORICAL[1], lw=2, label="D(synoptic ‖ climatology) (forced)")
+    ax.set_xlabel("centre of the release window")
+    ax.set_ylabel(f"relative entropy [{units}]")
+    prefix = f"({label}) " if label else ""
+    ax.set_title(f"{prefix}Relative entropies at the age of {e['delay_days'][d]:g} days", loc="left")
+    ax.set_ylim(bottom=0)
+    ax.legend(loc="upper left")
+    style.apply(ax)
+
+
+def release_figure(e, days):
     with plt.rc_context(style.rc()):
         fig, ax = plt.subplots(figsize=(10, 4), constrained_layout=True)
-        if clim.any():
-            ax.axvspan(e["window_start_date"][clim][0], e["window_end_date"][clim][-1],
-                       color=style.GRIDLINE, alpha=0.5, lw=0, label="climatology period")
-        dms = e["D_mem_syn"][:, :, d]
-        for m in range(dms.shape[0]):
-            ax.plot(t, dms[m], color=style.CATEGORICAL[0], lw=0.5, alpha=0.4)
-        ax.plot(t, e["I_chaotic_window"][:, d], color=style.CATEGORICAL[0], lw=2,
-                label="D(member ‖ synoptic): members and mean (chaotic)")
-        if np.isfinite(e["I_chaotic_null_window"][:, d]).any():
-            ax.plot(t, e["I_chaotic_null_window"][:, d], color=style.INK_MUTED, lw=1, ls="--",
-                    label="null level of the mean")
-        dsc = np.where(np.isfinite(e["D_syn_clim"][:, d]), e["D_syn_clim"][:, d], np.nan)
-        ax.plot(t, dsc, color=style.CATEGORICAL[1], lw=2, label="D(synoptic ‖ climatology) (forced)")
-        ax.set_xlabel("centre of the release window")
-        ax.set_ylabel(f"relative entropy [{units}]")
-        ax.set_title(f"Relative entropies at the age of {e['delay_days'][d]:g} days", loc="left")
-        ax.set_ylim(bottom=0)
-        ax.legend(loc="upper left")
-        style.apply(ax)
+        draw_release(ax, e, days)
     return fig
 
 
-def entropy_figures(path, plots=PLOTS, delays=None, band=(10, 90), output="entropy_{plot}.png", dpi=150):
+def all_figure(e, delays, band=(10, 90), origin=False, relative=True):
+    """The age figure on top and one release figure per age below, in one file."""
+    with plt.rc_context(style.rc()):
+        n = len(delays)
+        fig = plt.figure(figsize=(10, 4 + 3 * n), constrained_layout=True)
+        gs = fig.add_gridspec(n + 1, 2, height_ratios=[4] + [3] * n)
+        draw_age([fig.add_subplot(gs[0, 0]), fig.add_subplot(gs[0, 1])], e, band, origin, relative)
+        for i, days in enumerate(delays):
+            draw_release(fig.add_subplot(gs[i + 1, :]), e, days, label="cdefghij"[i])
+    return fig
+
+
+def entropy_figures(path, plots=PLOTS, delays=None, band=(10, 90), output="entropy_{plot}.png", dpi=150,
+                    origin=False, relative=True):
     e = read_entropy(path)
+    delays = delays or [e["delay_days"][-1]]
     written = []
-    if "age" in plots:
-        fig = age_figure(e, band)
-        f = output.replace("{plot}", "age")
+
+    def save(fig, name):
+        f = output.replace("{plot}", name)
         fig.savefig(f, dpi=dpi)
         plt.close(fig)
         written.append(f)
+
+    if "age" in plots:
+        save(age_figure(e, band, origin, relative), "age")
     if "release" in plots:
-        for days in (delays or [e["delay_days"][-1]]):
-            fig = release_figure(e, days)
-            f = output.replace("{plot}", f"release_D{days:g}")
-            fig.savefig(f, dpi=dpi)
-            plt.close(fig)
-            written.append(f)
+        for days in delays:
+            save(release_figure(e, days), f"release_D{days:g}")
+    if "all" in plots:
+        save(all_figure(e, delays, band, origin, relative), "all")
     return written
 
 
 def main(argv=None):
     p = argparse.ArgumentParser(description="Figures of the entropy diagnostics of enoch entropy.")
     p.add_argument("path", help="output file of enoch entropy")
-    p.add_argument("--plot", nargs="+", choices=PLOTS, default=list(PLOTS), help="figures (default: both)")
+    p.add_argument("--plot", nargs="+", choices=PLOTS + ("all",), default=list(PLOTS),
+                   help="figures (default: age and release; all: both in one file)")
     p.add_argument("--delay", type=float, nargs="+", help="release figure: ages [days] (default: the largest)")
     p.add_argument("--band", type=float, nargs=2, default=(10, 90), metavar=("LOW", "HIGH"),
                    help="age figure: percentiles of the bands (default 10 90)")
+    p.add_argument("--origin", action="store_true",
+                   help="age figure: start the curves at age 0 with 0 (seeding distribution taken as a Dirac)")
+    p.add_argument("--no-relative", dest="relative", action="store_false",
+                   help="age figure: do not draw the relative information gains (right axis of panel b)")
     p.add_argument("--dpi", type=int, default=150)
     p.add_argument("-o", "--output", default="entropy_{plot}.png",
-                   help="output .png; {plot} replaced by age or release_D<days>")
+                   help="output .png; {plot} replaced by age, release_D<days> or all")
     a = p.parse_args(argv)
-    for f in entropy_figures(a.path, a.plot, a.delay, tuple(a.band), a.output, a.dpi):
+    for f in entropy_figures(a.path, a.plot, a.delay, tuple(a.band), a.output, a.dpi, a.origin, a.relative):
         print(f"wrote {f}")
 
 

@@ -59,6 +59,15 @@ class TestEntropy(unittest.TestCase):
                 self.assertAlmostEqual(c["H_mem"][d], np.average(h_mem[d, sel, :], weights=n_mem[d, sel, :]))
                 self.assertLessEqual(c["H_mem_lo"][d], c["H_mem_hi"][d])
             np.testing.assert_allclose(c["I_total"], [0.7, 0.9])
+            np.testing.assert_allclose(c["R_forced"], [100 * 0.2 / 3.0, 100 * 0.3 / 4.0])
+            np.testing.assert_allclose(c["R_chaotic"], 100 * np.array([0.5, 0.6]) / c["H_syn"])
+            o = age_curves(e, origin=True)
+            np.testing.assert_allclose(o["x"], [0.0, 5.0, 10.0])
+            for k in ("H_clim", "H_syn", "H_mem", "I_forced", "I_chaotic", "I_total"):
+                self.assertEqual(o[k][0], 0.0)
+                np.testing.assert_allclose(o[k][1:], c[k])
+            self.assertTrue(np.isnan(o["R_forced"][0]) and np.isnan(o["R_chaotic"][0]))
+            np.testing.assert_allclose(o["R_chaotic"][1:], c["R_chaotic"])
             self.assertEqual(delay_index(e, 10), 1)
             with self.assertRaises(ValueError):
                 delay_index(e, 7)
@@ -76,6 +85,27 @@ class TestEntropy(unittest.TestCase):
                     self.assertGreater(im.size[0], 100)
             main([path, "--plot", "age", "-o", os.path.join(tmp, "cli_{plot}.png")])
             self.assertTrue(os.path.isfile(os.path.join(tmp, "cli_age.png")))
+            main([path, "--plot", "all", "--delay", "5", "10", "--origin", "--no-relative",
+                  "-o", os.path.join(tmp, "cli_{plot}.png")])
+            with Image.open(os.path.join(tmp, "cli_all.png")) as im, \
+                    Image.open(os.path.join(tmp, "cli_age.png")) as age:
+                self.assertGreater(im.size[1], 2 * age.size[1])          # three rows: age + two release panels
+
+    def test_release_hides_forced_outside_climatology(self):
+        import matplotlib.pyplot as plt
+        from enoch_viz.entropy import draw_release
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "e.nc")
+            write_entropy_file(path)
+            e = read_entropy(path)
+            e["D_syn_clim"][:, 0] = [5.0, 0.4, 0.3, 0.2]                  # window 0 is outside the climatology
+            fig, ax = plt.subplots()
+            draw_release(ax, e, 5)
+            forced = [ln for ln in ax.get_lines() if "climatology" in ln.get_label()][0]
+            y = np.asarray(forced.get_ydata(), float)
+            self.assertTrue(np.isnan(y[0]))
+            np.testing.assert_allclose(y[1:], [0.4, 0.3, 0.2])
+            plt.close(fig)
 
 
 if __name__ == "__main__":

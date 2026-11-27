@@ -385,18 +385,21 @@ R = Σ_b w_b released(b)):
 
 ```sh
 python -m enoch_viz.entropy work/entropy/entropy_tromelin_b5.nc --delay 30 120 -o entropy_{plot}.png
+python -m enoch_viz.entropy work/entropy/entropy_tromelin_b5.nc --plot all --delay 30 120 --origin -o entropy_{plot}.png
 ```
 
 Reads the output file of `enoch entropy` (definitions: `docs/src/entropy.md`).
 
 - **`age`:** against the age of the particles:
   - (a) the entropy of the climatological, synoptic and member distributions. The means are weighted by the particle numbers over the windows of the climatology, with a band between two percentiles (`--band`, default 10 and 90) over the windows, and over the members and windows;
-  - (b) the information given by the release window (forced), by the member (chaotic), their sum, and the null level of the chaotic part.
+  - (b) the information given by the release window (forced), by the member (chaotic), their sum, and the null level of the chaotic part; on a right axis (dotted), the relative information gains I_forced / H(climatology) and I_chaotic / ⟨H(synoptic)⟩, in % (`--no-relative` to omit them);
+  - `--origin`: the curves start at age 0 with 0 (the seeding distribution taken as a Dirac: all particles in one state). The relative gains are not defined there.
 - **`release`:** at each age of `--delay`, against the centre of the release windows:
   - D(member ‖ synoptic) for every member (thin lines) and their weighted mean, the chaotic information of the window (thick), with its null level (dashed);
-  - D(synoptic ‖ climatology), the forced part. Infinite values are left out (gaps).
+  - D(synoptic ‖ climatology), the forced part, only for the windows of the climatology period: outside it, a window can have particles where the climatology has none (infinite relative entropy).
 
   The climatology period is shaded.
+- **`all`:** the `age` figure (a, b) on top and one `release` panel per age of `--delay` below (c, d, …), in one file.
 
 ## Tests
 
