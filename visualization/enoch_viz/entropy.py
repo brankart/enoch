@@ -24,7 +24,9 @@
   Windows outside the climatology period are drawn too (the period is
   shaded), except D(synoptic ‖ climatology), which can be infinite there.
 - ``all``: the age figure (a, b) and the release figures (c, d, ...) of the
-  ages ``--delay``, in one file.
+  ages ``--delay``, in one file, with rows of equal height. All release
+  panels span the full period of the windows of the file, so that they
+  align even when the windows at the end have no particles of that age.
 
 Definitions: docs/src/entropy.md.
 """
@@ -151,7 +153,15 @@ def draw_age(axes, e, band=(10, 90), origin=False, relative=True, labels=("a", "
         ar.tick_params(colors=style.INK_MUTED, labelcolor=style.INK_SECONDARY, labelsize=8)
         for side in ("top", "left", "bottom"):
             ar.spines[side].set_visible(False)
-    ax.legend(handles=lines, loc="upper right")
+    # Headroom above the curves for the legend (two columns, no overlap with the curves).
+    top = np.nanmax(c["I_total"])
+    if np.isfinite(top) and top > 0:
+        ax.set_ylim(0, 1.45 * top)
+    if relative:
+        rtop = np.nanmax(np.concatenate([c["R_forced"], c["R_chaotic"]]))
+        if np.isfinite(rtop) and rtop > 0:
+            ar.set_ylim(0, 1.45 * rtop)
+    ax.legend(handles=lines, loc="upper right", ncol=2, fontsize="small", columnspacing=1.0)
 
 
 def age_figure(e, band=(10, 90), origin=False, relative=True):
@@ -197,6 +207,7 @@ def draw_release(ax, e, days, label=None):
     ax.set_ylabel(f"relative entropy [{units}]")
     prefix = f"({label}) " if label else ""
     ax.set_title(f"{prefix}Relative entropies at the age of {e['delay_days'][d]:g} days", loc="left")
+    ax.set_xlim(e["window_start_date"][0], e["window_end_date"][-1])
     ax.set_ylim(bottom=0)
     ax.legend(loc="upper left")
     style.apply(ax)
@@ -210,14 +221,19 @@ def release_figure(e, days):
 
 
 def all_figure(e, delays, band=(10, 90), origin=False, relative=True):
-    """The age figure on top and one release figure per age below, in one file."""
+    """The age figure on top and one release figure per age below, in one file.
+
+    All rows have the same height; the two age panels keep the aspect ratio
+    of the age figure, so they are centred with blank space on both sides.
+    """
     with plt.rc_context(style.rc()):
         n = len(delays)
-        fig = plt.figure(figsize=(10, 4 + 3 * n), constrained_layout=True)
-        gs = fig.add_gridspec(n + 1, 2, height_ratios=[4] + [3] * n)
-        draw_age([fig.add_subplot(gs[0, 0]), fig.add_subplot(gs[0, 1])], e, band, origin, relative)
+        fig = plt.figure(figsize=(10, 3 * (n + 1)), constrained_layout=True)
+        gs = fig.add_gridspec(n + 1, 1)
+        top = gs[0].subgridspec(1, 4, width_ratios=[0.6, 4, 4, 0.6])
+        draw_age([fig.add_subplot(top[0, 1]), fig.add_subplot(top[0, 2])], e, band, origin, relative)
         for i, days in enumerate(delays):
-            draw_release(fig.add_subplot(gs[i + 1, :]), e, days, label="cdefghij"[i])
+            draw_release(fig.add_subplot(gs[i + 1, 0]), e, days, label="cdefghij"[i])
     return fig
 
 

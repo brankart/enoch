@@ -101,7 +101,7 @@ Dimensions are `member`, `window` and `delay`, in Julia order. The parameters an
 - **Against the age:** the three entropy curves, with their spread, and the two information terms with the null level.
 - **Against the age:** also, on a right axis, the relative information gains I_forced / H(p̄) and I_chaotic / ⟨H(p_W)⟩ in %; `--origin` starts the curves at 0 at age 0 (seeding distribution taken as a Dirac).
 - **Against the release time, at a chosen age:** the relative entropies D(member ‖ synoptic) (members as thin lines) and D(synoptic ‖ climatology), the latter only within the climatology period.
-- **`--plot all`:** both in one file (age on top, one release panel per age).
+- **`--plot all`:** both in one file (age on top, one release panel per age), rows of equal height; the release panels share the time span of all the windows of the file, so that they align.
 
 ## Cost
 

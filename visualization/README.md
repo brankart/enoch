@@ -399,7 +399,7 @@ Reads the output file of `enoch entropy` (definitions: `docs/src/entropy.md`).
   - D(synoptic ‖ climatology), the forced part, only for the windows of the climatology period: outside it, a window can have particles where the climatology has none (infinite relative entropy).
 
   The climatology period is shaded.
-- **`all`:** the `age` figure (a, b) on top and one `release` panel per age of `--delay` below (c, d, …), in one file.
+- **`all`:** the `age` figure (a, b) on top and one `release` panel per age of `--delay` below (c, d, …), in one file. All rows have the same height (the age panels are centred); the release panels span all the windows of the file, so they align even where the last windows have no particles of that age.
 
 ## Tests
 

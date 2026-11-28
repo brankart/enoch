@@ -107,6 +107,23 @@ class TestEntropy(unittest.TestCase):
             np.testing.assert_allclose(y[1:], [0.4, 0.3, 0.2])
             plt.close(fig)
 
+    def test_all_figure_release_panels_share_time_span(self):
+        import matplotlib.pyplot as plt
+        from enoch_viz.entropy import all_figure
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "e.nc")
+            write_entropy_file(path)
+            e = read_entropy(path)
+            e["D_mem_syn"][:, -1, 1] = np.nan                            # last window: no particle of the longer age
+            e["I_chaotic_window"][-1, 1] = np.nan
+            e["I_chaotic_null_window"][-1, 1] = np.nan
+            e["in_climatology"][-1] = 0                                   # no shading that would extend the axis
+            fig = all_figure(e, [5, 10])
+            release = [ax for ax in fig.axes if "Relative entropies" in ax.get_title(loc="left")]
+            self.assertEqual(len(release), 2)
+            np.testing.assert_allclose(release[0].get_xlim(), release[1].get_xlim())
+            plt.close(fig)
+
 
 if __name__ == "__main__":
     unittest.main()
