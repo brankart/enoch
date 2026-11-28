@@ -184,5 +184,5 @@ below 400 m), or not.
   the synoptic probability, 20 draws), relative gains.
 - Result (30-day windows): any depth, I_forced = 0.011 nat and
   I_chaotic = 0.0017 nat; below 400 m, 0.051 and 0.0039 nat (null level
-  5·10⁻⁵ nat): the crossing is mostly forced. Run time: about 1 min (reads
-  two small variables of each 0.5 GB file).
+  5·10⁻⁵ nat): the crossing is mostly forced. Run time: 1.4 s on a laptop (it
+  reads only two small variables of each 0.5 GB file).
