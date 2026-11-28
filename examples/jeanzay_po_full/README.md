@@ -21,6 +21,7 @@ Lagrangian study of the Po water in the Adriatic (SIMUMED4a): continuous release
 | `run_full.sbatch` | Slurm array, one task per member (default members 1–10): times and checks, free space, seeding, GPU advection |
 | `full_times.jl` | Times of the run and number of particles from the files of the member. It checks the four grids U, V, W, T over the whole run before anything is run. |
 | `seed_full.toml`, `advect_full.toml` | Templates; the filled configurations are written to `work/mNNN/` |
+| `otranto_binary_entropy.py` | Forced and chaotic information on the crossing of Otranto within 2 years (binary state), from `conn_po_mNNN.nc` (see below) |
 
 ## Run
 
@@ -165,3 +166,23 @@ and delay bins of 365 days (5 delay bins up to 1825 days), in a separate run:
 - **Cost:** a second reading of the trajectory files (lon, lat), not
   measured; the 2 h limit of `run_connectivity.sbatch` is expected to be
   enough (the 5-day run with 4 variables took 1908 s).
+
+## Entropy of the crossing of Otranto (`otranto_binary_entropy.py`)
+
+`enoch entropy` works on occupancy maps only. Until it can use the counts
+of one destination, this script applies the same diagnostics
+(`docs/src/entropy.md`) to a binary state: a particle crossed the Otranto
+area within 2 years (`event_otranto`, any depth; `event_otranto_deep`,
+below 400 m), or not.
+
+    python otranto_binary_entropy.py work/connectivity    # numpy, xarray
+
+- Members 1–30; climatology: the 35 years of releases from 1980-06-28
+  (5-day release bins); windows of 1 year, 30 days and 5 days.
+- Output (printed): fraction p of the particles that crossed, entropy of the
+  climatology, I_forced, I_chaotic and its null level (members drawn from
+  the synoptic probability, 20 draws), relative gains.
+- Result (30-day windows): any depth, I_forced = 0.011 nat and
+  I_chaotic = 0.0017 nat; below 400 m, 0.051 and 0.0039 nat (null level
+  5·10⁻⁵ nat): the crossing is mostly forced. Run time: about 1 min (reads
+  two small variables of each 0.5 GB file).
